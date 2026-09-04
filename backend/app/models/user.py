@@ -1,0 +1,36 @@
+import uuid
+from datetime import date, datetime
+
+from sqlalchemy import Boolean, Date, DateTime, Integer, String
+from sqlalchemy.dialects.postgresql import UUID
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from app.database import Base
+
+
+class User(Base):
+    __tablename__ = "users"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    # ID anonimo generado en la primera conexion (siempre existe, incluso logeado)
+    anonymous_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), unique=True, nullable=False, default=uuid.uuid4
+    )
+
+    email: Mapped[str | None] = mapped_column(String, unique=True, nullable=True)
+    google_id: Mapped[str | None] = mapped_column(String, unique=True, nullable=True)
+    display_name: Mapped[str | None] = mapped_column(String, nullable=True)
+
+    is_registered: Mapped[bool] = mapped_column(Boolean, default=False)
+
+    # --- control de uso diario ---
+    conversations_created_today: Mapped[int] = mapped_column(Integer, default=0)
+    usage_reset_date: Mapped[date] = mapped_column(Date, default=date.today)
+
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+    conversations: Mapped[list["Conversation"]] = relationship(
+        back_populates="user", cascade="all, delete-orphan"
+    )
