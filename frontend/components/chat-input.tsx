@@ -7,7 +7,7 @@ import { useChat } from "@/context/chat-context"
 
 export function ChatInput() {
   const [input, setInput] = useState("")
-  const { sendMessage, isLoading } = useChat()
+  const { sendMessage, isLoading, error } = useChat()
 
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault()
@@ -51,6 +51,11 @@ export function ChatInput() {
             <span className="sr-only">Enviar mensaje</span>
           </Button>
         </div>
+        {error && (
+          <p className="mt-2 text-center text-xs font-medium text-destructive">
+            {error}
+          </p>
+        )}
         <p className="mt-2 text-center text-xs text-muted-foreground">
           TechEnglish puede cometer errores. Verifica la información importante.
         </p>

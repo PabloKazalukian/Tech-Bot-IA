@@ -1,6 +1,23 @@
 "use client"
 
-import { createContext, useContext, useState, useCallback, type ReactNode } from "react"
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  useCallback,
+  type ReactNode,
+} from "react"
+import { useUser } from "@/context/user-context"
+import {
+  ApiError,
+  listConversations,
+  createConversation,
+  listMessages,
+  sendChatMessage,
+  type ApiMessage,
+} from "@/lib/api"
 
 export interface Message {
   id: string
@@ -12,7 +29,6 @@ export interface Message {
 export interface Conversation {
   id: string
   title: string
-  messages: Message[]
   createdAt: Date
 }
 
@@ -21,6 +37,7 @@ interface ChatContextType {
   currentConversationId: string | null
   messages: Message[]
   isLoading: boolean
+  error: string | null
   sendMessage: (content: string) => void
   startNewConversation: () => void
   selectConversation: (id: string) => void
@@ -28,107 +45,141 @@ interface ChatContextType {
 
 const ChatContext = createContext<ChatContextType | undefined>(undefined)
 
+function toMessage(api: ApiMessage): Message {
+  return { id: api.id, role: api.role, content: api.content }
+}
+
 export function ChatProvider({ children }: { children: ReactNode }) {
-  const [conversations, setConversations] = useState<Conversation[]>([
-    {
-      id: "1",
-      title: "API Documentation Help",
-      messages: [],
-      createdAt: new Date(Date.now() - 86400000),
-    },
-    {
-      id: "2",
-      title: "Code Review Terms",
-      messages: [],
-      createdAt: new Date(Date.now() - 172800000),
-    },
-  ])
-  const [currentConversationId, setCurrentConversationId] = useState<string | null>(null)
+  const { status, anonymousId } = useUser()
+  const [conversations, setConversations] = useState<Conversation[]>([])
+  const [currentConversationId, setCurrentConversationId] = useState<
+    string | null
+  >(null)
   const [messages, setMessages] = useState<Message[]>([])
   const [isLoading, setIsLoading] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const loadedMessagesFor = useRef<string | null>(null)
 
-  const simulateTypingResponse = useCallback((text: string) => {
-    const assistantId = crypto.randomUUID()
-    
-    setMessages((prev) => [
-      ...prev,
-      { id: assistantId, role: "assistant", content: "", isTyping: true },
-    ])
-
-    let currentIndex = 0
-    const processingText = "Procesando... "
-    const fullText = processingText + "Aquí tienes un buen resumen: " + text
-
-    const typeNextChar = () => {
-      if (currentIndex < fullText.length) {
-        setMessages((prev) =>
-          prev.map((msg) =>
-            msg.id === assistantId
-              ? { ...msg, content: fullText.slice(0, currentIndex + 1) }
-              : msg
-          )
+  useEffect(() => {
+    if (status !== "ready" || !anonymousId) return
+    let active = true
+    setConversations([])
+    setCurrentConversationId(null)
+    setMessages([])
+    loadedMessagesFor.current = null
+    listConversations()
+      .then((list) => {
+        if (!active) return
+        setConversations(
+          list.map((c) => ({
+            id: c.id,
+            title: c.title,
+            createdAt: new Date(c.created_at),
+          })),
         )
-        currentIndex++
-        setTimeout(typeNextChar, 20)
-      } else {
-        setMessages((prev) =>
-          prev.map((msg) =>
-            msg.id === assistantId ? { ...msg, isTyping: false } : msg
-          )
-        )
-        setIsLoading(false)
-      }
+      })
+      .catch(() => {
+        if (active) setConversations([])
+      })
+    return () => {
+      active = false
     }
+  }, [status, anonymousId])
 
-    typeNextChar()
+  const selectConversation = useCallback((id: string) => {
+    setCurrentConversationId(id)
+    setMessages([])
+    setError(null)
+    loadedMessagesFor.current = id
+    listMessages(id)
+      .then((list) => {
+        if (loadedMessagesFor.current === id) {
+          setMessages(list.map(toMessage))
+        }
+      })
+      .catch(() => {
+        if (loadedMessagesFor.current === id) {
+          setError("No se pudieron cargar los mensajes de esta conversación.")
+        }
+      })
   }, [])
 
   const sendMessage = useCallback(
-    (content: string) => {
-      if (!content.trim() || isLoading) return
+    async (content: string) => {
+      const text = content.trim()
+      if (!text || isLoading) return
 
       const userMessage: Message = {
         id: crypto.randomUUID(),
         role: "user",
-        content: content.trim(),
+        content: text,
       }
+      const typingId = crypto.randomUUID()
 
       setMessages((prev) => [...prev, userMessage])
+      setMessages((prev) => [
+        ...prev,
+        { id: typingId, role: "assistant", content: "", isTyping: true },
+      ])
       setIsLoading(true)
+      setError(null)
 
-      // Simulate AI response with typing animation
-      setTimeout(() => {
-        const loremResponse = `Lorem ipsum dolor sit amet, consectetur adipiscing elit. Sed do eiusmod tempor incididunt ut labore et dolore magna aliqua. Ut enim ad minim veniam, quis nostrud exercitation ullamco laboris nisi ut aliquip ex ea commodo consequat. Duis aute irure dolor in reprehenderit in voluptate velit esse cillum dolore eu fugiat nulla pariatur. Excepteur sint occaecat cupidatat non proident, sunt in culpa qui officia deserunt mollit anim id est laborum.`
-        simulateTypingResponse(loremResponse)
-      }, 500)
-
-      // Update conversation title if new
-      if (!currentConversationId) {
-        const newConv: Conversation = {
-          id: crypto.randomUUID(),
-          title: content.slice(0, 30) + (content.length > 30 ? "..." : ""),
-          messages: [userMessage],
-          createdAt: new Date(),
+      try {
+        let conversationId = currentConversationId
+        if (!conversationId) {
+          const created = await createConversation({
+            title: text.slice(0, 40) || "Nueva conversación",
+          })
+          conversationId = created.id
+          setCurrentConversationId(created.id)
+          setConversations((prev) => [
+            {
+              id: created.id,
+              title: created.title,
+              createdAt: new Date(created.created_at),
+            },
+            ...prev,
+          ])
         }
-        setConversations((prev) => [newConv, ...prev])
-        setCurrentConversationId(newConv.id)
+
+        const response = await sendChatMessage(conversationId, text)
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.id === typingId
+              ? {
+                  id: response.assistant_message.id,
+                  role: "assistant",
+                  content: response.assistant_message.content,
+                }
+              : m,
+          ),
+        )
+      } catch (e) {
+        const detail =
+          e instanceof ApiError
+            ? e.message
+            : "No se pudo conectar con el servidor."
+        setMessages((prev) => [
+          ...prev.filter((m) => m.id !== typingId),
+          {
+            id: crypto.randomUUID(),
+            role: "assistant",
+            content: `⚠️ ${detail}`,
+          },
+        ])
+        setError(detail)
+      } finally {
+        setIsLoading(false)
       }
     },
-    [isLoading, currentConversationId, simulateTypingResponse]
+    [isLoading, currentConversationId],
   )
 
   const startNewConversation = useCallback(() => {
     setCurrentConversationId(null)
     setMessages([])
+    setError(null)
   }, [])
-
-  const selectConversation = useCallback((id: string) => {
-    const conv = conversations.find((c) => c.id === id)
-    if (conv) {
-      setCurrentConversationId(id)
-      setMessages(conv.messages)
-    }
-  }, [conversations])
 
   return (
     <ChatContext.Provider
@@ -137,6 +188,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         currentConversationId,
         messages,
         isLoading,
+        error,
         sendMessage,
         startNewConversation,
         selectConversation,

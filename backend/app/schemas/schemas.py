@@ -16,6 +16,7 @@ class AnonymousSessionResponse(BaseModel):
 
 class UserOut(BaseModel):
     id: uuid.UUID
+    anonymous_id: uuid.UUID
     email: str | None
     display_name: str | None
     is_registered: bool

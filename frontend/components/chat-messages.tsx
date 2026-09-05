@@ -6,7 +6,7 @@ import { useChat } from "@/context/chat-context"
 import { cn } from "@/lib/utils"
 
 export function ChatMessages() {
-  const { messages } = useChat()
+  const { messages, sendMessage } = useChat()
   const messagesEndRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
@@ -35,6 +35,7 @@ export function ChatMessages() {
           ].map((suggestion) => (
             <button
               key={suggestion}
+              onClick={() => sendMessage(suggestion)}
               className="rounded-lg border border-border bg-card p-3 text-left text-sm text-card-foreground transition-colors hover:bg-accent"
             >
               {suggestion}

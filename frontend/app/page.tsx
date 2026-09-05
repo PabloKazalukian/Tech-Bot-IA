@@ -1,6 +1,6 @@
 "use client"
 
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import { PanelLeftOpen } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Header } from "@/components/header"
@@ -8,15 +8,23 @@ import { ChatSidebar } from "@/components/chat-sidebar"
 import { ChatMessages } from "@/components/chat-messages"
 import { ChatInput } from "@/components/chat-input"
 import { ChatProvider } from "@/context/chat-context"
-import { UserProvider } from "@/context/user-context"
+import { storeToken } from "@/lib/api"
 
 export default function Home() {
   const [sidebarOpen, setSidebarOpen] = useState(false)
 
+  useEffect(() => {
+    // vuelta del login con Google: el backend redirige a /?access_token=...
+    const token = new URLSearchParams(window.location.search).get("access_token")
+    if (token) {
+      storeToken(token)
+      window.history.replaceState({}, "", "/")
+    }
+  }, [])
+
   return (
-    <UserProvider>
-      <ChatProvider>
-        <div className="flex h-screen flex-col bg-background">
+    <ChatProvider>
+      <div className="flex h-screen flex-col bg-background">
           <Header />
           
           <div className="flex flex-1 overflow-hidden">
@@ -45,6 +53,5 @@ export default function Home() {
           </div>
         </div>
       </ChatProvider>
-    </UserProvider>
   )
 }
