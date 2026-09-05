@@ -5,7 +5,6 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.dependencies import get_current_user
-from app.core.rate_limiter import check_and_register_new_conversation
 from app.database import get_db
 from app.models.conversation import Conversation
 from app.models.user import User
@@ -33,8 +32,6 @@ async def create_conversation(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    await check_and_register_new_conversation(current_user, db)
-
     conversation = Conversation(
         user_id=current_user.id,
         topic=payload.topic,

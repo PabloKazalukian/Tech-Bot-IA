@@ -66,11 +66,19 @@ registrarla en `provider_factory.py`, sin tocar el resto del sistema.
 
 ### Límites de uso (`core/rate_limiter.py`)
 
-- **4 conversaciones nuevas por día** por usuario (contador que resetea a
-  medianoche, guardado en `User.conversations_created_today` / `usage_reset_date`).
+- **4 mensajes por día en total** por usuario (contador que resetea a
+  medianoche, guardado en `User.messages_sent_today` / `usage_reset_date`).
 - **2 iteraciones (pares prompt/respuesta) por conversación**
   (`Conversation.iterations_used`). Al llegar al límite, hay que crear una
   conversación nueva.
+
+### Identidad anónima
+
+- El JWT es la identidad primaria (frontend lo guarda en localStorage).
+- Como **respaldo**, cada usuario guarda el hash SHA-256 de su IP + salt
+  (`User.ip_hash`, nunca la IP cruda). Si el frontend pierde el token,
+  `POST /auth/anonymous` recupera el usuario anónimo más reciente de esa IP
+  en lugar de crear uno nuevo (`app/core/ip_hash.py`).
 
 ## Setup
 

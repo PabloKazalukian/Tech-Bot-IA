@@ -1,5 +1,5 @@
 import uuid
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 
 from sqlalchemy import Boolean, Date, DateTime, Integer, String
 from sqlalchemy.dialects.postgresql import UUID
@@ -25,11 +25,16 @@ class User(Base):
 
     is_registered: Mapped[bool] = mapped_column(Boolean, default=False)
 
+    # hash SHA-256 de la IP + salt (respaldo de identidad; nunca se guarda la IP cruda)
+    ip_hash: Mapped[str | None] = mapped_column(String(64), index=True, nullable=True)
+
     # --- control de uso diario ---
-    conversations_created_today: Mapped[int] = mapped_column(Integer, default=0)
+    messages_sent_today: Mapped[int] = mapped_column(Integer, default=0)
     usage_reset_date: Mapped[date] = mapped_column(Date, default=date.today)
 
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None)
+    )
 
     conversations: Mapped[list["Conversation"]] = relationship(
         back_populates="user", cascade="all, delete-orphan"

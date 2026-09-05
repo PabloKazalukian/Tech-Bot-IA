@@ -1,32 +1,43 @@
 from pydantic_settings import BaseSettings, SettingsConfigDict
+from dotenv import load_dotenv
+import os
 
+load_dotenv()
 
 class Settings(BaseSettings):
     # --- App ---
-    APP_NAME: str = "EnglishDevBot"
-    ENV: str = "development"
+    APP_NAME: str = os.getenv("APP_NAME", "Tech Bot IA")
+    ENV: str = os.getenv("ENV")
 
     # --- Database (Postgres en la nube, ej: Supabase / Neon / RDS) ---
-    DATABASE_URL: str = "postgresql+asyncpg://user:password@host:5432/dbname"
+    DATABASE_URL: str = os.getenv("DATABASE_URL")
 
     # --- JWT ---
-    JWT_SECRET: str = "change-me"
-    JWT_ALGORITHM: str = "HS256"
-    JWT_EXPIRE_MINUTES: int = 60 * 24 * 7  # 7 dias
+    JWT_SECRET: str = os.getenv("JWT_SECRET")
+    JWT_ALGORITHM: str = os.getenv("JWT_ALGORITHM", "HS256")
+    JWT_EXPIRE_MINUTES: int = os.getenv("JWT_EXPIRE_MINUTES")
 
     # --- Google OAuth ---
-    GOOGLE_CLIENT_ID: str = ""
-    GOOGLE_CLIENT_SECRET: str = ""
-    GOOGLE_REDIRECT_URI: str = "http://localhost:8000/auth/google/callback"
+    GOOGLE_CLIENT_ID: str = os.getenv("GOOGLE_CLIENT_ID")
+    GOOGLE_CLIENT_SECRET: str = os.getenv("GOOGLE_CLIENT_SECRET")
+    GOOGLE_REDIRECT_URI: str = os.getenv("GOOGLE_REDIRECT_URI")
+    # URL del frontend a la que se redirige tras el login con Google
+    FRONTEND_URL: str = os.getenv("FRONTEND_URL")
+
+    # --- CORS ---
+    CORS_ORIGINS: str = os.getenv("CORS_ORIGINS", "http://localhost:3000")
 
     # --- IA / LangChain ---
-    AI_PROVIDER: str = "groq"  # multi-provider: groq | openai | anthropic (a futuro)
-    GROQ_API_KEY: str = ""
-    GROQ_MODEL: str = "llama-3.3-70b-versatile"
+    AI_PROVIDER: str = os.getenv("AI_PROVIDER")  # multi-provider: groq | openai | anthropic (a futuro)
+    GROQ_API_KEY: str = os.getenv("GROQ_API_KEY")
+    GROQ_MODEL: str = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
 
     # --- Rate limiting ---
-    MAX_CONVERSATIONS_PER_DAY: int = 4
-    MAX_ITERATIONS_PER_CONVERSATION: int = 2  # pares prompt/respuesta por conversacion
+    MAX_MESSAGES_PER_DAY: int = os.getenv("MAX_MESSAGES_PER_DAY")
+    MAX_ITERATIONS_PER_CONVERSATION: int = os.getenv("MAX_ITERATIONS_PER_CONVERSATION")  # pares prompt/respuesta por conversacion
+
+    # --- Identidad anonima (hash de IP) ---
+    IP_HASH_SALT: str = os.getenv("IP_HASH_SALT")
 
     # --- Prompt controller ---
     MAX_PROMPT_LENGTH: int = 2000

@@ -12,7 +12,7 @@ class GroqProvider(BaseAIProvider):
             model=settings.GROQ_MODEL,
             temperature=0.4,
             max_retries=2,
-            timeout=30,
+            request_timeout=30,
         )
 
     async def agenerate(self, messages: list[BaseMessage]) -> str:

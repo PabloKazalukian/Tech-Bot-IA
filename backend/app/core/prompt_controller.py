@@ -7,6 +7,7 @@ from app.ai.provider_factory import get_ai_provider
 from app.config import settings
 from app.models.conversation import Conversation, ConversationTopic
 from app.models.message import Message, MessageRole
+from app.models.user import User
 from app.utils.sanitizer import looks_like_injection, sanitize_prompt
 
 _SYSTEM_PROMPTS = {
@@ -76,7 +77,7 @@ async def _load_history_as_messages(conversation: Conversation, db: AsyncSession
 
 
 async def process_user_prompt(
-    conversation: Conversation, raw_text: str, db: AsyncSession
+    conversation: Conversation, raw_text: str, db: AsyncSession, user: User
 ) -> tuple[Message, Message]:
     """
     Pipeline completo:
@@ -84,7 +85,7 @@ async def process_user_prompt(
     2) valida scope
     3) arma historial + llama a la IA (LangChain -> proveedor configurado)
     4) verifica la respuesta
-    5) persiste ambos mensajes
+    5) persiste ambos mensajes y aumenta los contadores de uso
     """
     was_suspicious = looks_like_injection(raw_text)
     clean_text = sanitize_prompt(raw_text, settings.MAX_PROMPT_LENGTH)
@@ -93,8 +94,14 @@ async def process_user_prompt(
     history = await _load_history_as_messages(conversation, db)
     history.append(HumanMessage(content=clean_text))
 
-    provider = get_ai_provider()
-    ai_text = await provider.agenerate(history)
+    try:
+        provider = get_ai_provider()
+        ai_text = await provider.agenerate(history)
+    except Exception as exc:  # noqa: BLE001 - el provider puede fallar de muchas formas
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="El proveedor de IA no respondio correctamente. Intenta de nuevo.",
+        ) from exc
     ai_text = _verify_ai_response(ai_text)
 
     user_message = Message(
@@ -109,9 +116,11 @@ async def process_user_prompt(
         content=ai_text,
     )
 
+    # solo se incrementa si la IA respondio correctamente
     conversation.iterations_used += 1
+    user.messages_sent_today += 1
 
-    db.add_all([user_message, assistant_message, conversation])
+    db.add_all([user_message, assistant_message, conversation, user])
     await db.commit()
     await db.refresh(user_message)
     await db.refresh(assistant_message)

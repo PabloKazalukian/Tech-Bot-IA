@@ -14,12 +14,6 @@ class AnonymousSessionResponse(BaseModel):
     anonymous_id: uuid.UUID
 
 
-class GoogleCallbackResponse(BaseModel):
-    access_token: str
-    token_type: str = "bearer"
-    is_registered: bool
-
-
 class UserOut(BaseModel):
     id: uuid.UUID
     email: str | None
@@ -48,8 +42,9 @@ class ConversationOut(BaseModel):
 
 
 # ---------- Message ----------
+# max_length alineado con MAX_PROMPT_LENGTH (2000) del settings
 class MessageIn(BaseModel):
-    content: str = Field(..., min_length=1, max_length=4000)
+    content: str = Field(..., min_length=1, max_length=2000)
 
 
 class MessageOut(BaseModel):
