@@ -76,23 +76,34 @@ async def _load_history_as_messages(conversation: Conversation, db: AsyncSession
     return lc_messages
 
 
-async def process_user_prompt(
-    conversation: Conversation, raw_text: str, db: AsyncSession, user: User
-) -> tuple[Message, Message]:
-    """
-    Pipeline completo:
-    1) sanitiza
-    2) valida scope
-    3) arma historial + llama a la IA (LangChain -> proveedor configurado)
-    4) verifica la respuesta
-    5) persiste ambos mensajes y aumenta los contadores de uso
-    """
+async def prepare_user_prompt(
+    conversation: Conversation, raw_text: str, db: AsyncSession
+) -> tuple[str, str, bool, list]:
+    """Parte comun del pipeline (sanitiza + valida + arma historial) para no
+    duplicarla entre el flujo JSON y el flujo streaming."""
     was_suspicious = looks_like_injection(raw_text)
     clean_text = sanitize_prompt(raw_text, settings.MAX_PROMPT_LENGTH)
     _validate_scope(clean_text)
 
     history = await _load_history_as_messages(conversation, db)
     history.append(HumanMessage(content=clean_text))
+    return clean_text, raw_text, was_suspicious, history
+
+
+async def process_user_prompt(
+    conversation: Conversation, raw_text: str, db: AsyncSession, user: User
+) -> tuple[Message, Message]:
+    """
+    Pipeline completo (respuesta completa, no streaming):
+    1) sanitiza
+    2) valida scope
+    3) arma historial + llama a la IA (LangChain -> proveedor configurado)
+    4) verifica la respuesta
+    5) persiste ambos mensajes y aumenta los contadores de uso
+    """
+    clean_text, raw_text, was_suspicious, history = await prepare_user_prompt(
+        conversation, raw_text, db
+    )
 
     try:
         provider = get_ai_provider()

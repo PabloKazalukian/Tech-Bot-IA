@@ -1,3 +1,5 @@
+from collections.abc import AsyncIterator
+
 from langchain_core.messages import BaseMessage
 from langchain_groq import ChatGroq
 
@@ -18,3 +20,14 @@ class GroqProvider(BaseAIProvider):
     async def agenerate(self, messages: list[BaseMessage]) -> str:
         response = await self._llm.ainvoke(messages)
         return response.content
+
+    async def astream(self, messages: list[BaseMessage]) -> AsyncIterator[str]:
+        async for chunk in self._llm.astream(messages):
+            content = chunk.content
+            if isinstance(content, str):
+                yield content
+            elif isinstance(content, list):
+                # formato multimodal: solo tomamos los bloques de texto
+                for block in content:
+                    if isinstance(block, dict) and block.get("type") == "text":
+                        yield block.get("text", "")

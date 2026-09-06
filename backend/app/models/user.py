@@ -39,3 +39,12 @@ class User(Base):
     conversations: Mapped[list["Conversation"]] = relationship(
         back_populates="user", cascade="all, delete-orphan"
     )
+
+    @property
+    def messages_remaining_today(self) -> int:
+        from app.config import settings
+
+        # reset diario espejo del rate limiter: se muestra el maximo si cambio de dia
+        if self.usage_reset_date != date.today():
+            return settings.MAX_MESSAGES_PER_DAY
+        return max(settings.MAX_MESSAGES_PER_DAY - self.messages_sent_today, 0)

@@ -40,3 +40,9 @@ class Conversation(Base):
         cascade="all, delete-orphan",
         order_by="Message.created_at",
     )
+
+    @property
+    def iterations_remaining(self) -> int:
+        from app.config import settings
+
+        return max(settings.MAX_ITERATIONS_PER_CONVERSATION - self.iterations_used, 0)

@@ -5,13 +5,54 @@ import { Send } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { useChat } from "@/context/chat-context"
 
+function buildUsageHint(
+  dailyRemaining: number | null,
+  iterationsRemaining: number | null,
+): string {
+  const parts: string[] = []
+  if (dailyRemaining !== null) {
+    parts.push(`Quedan ${dailyRemaining} de 4 mensajes hoy`)
+  }
+  if (iterationsRemaining !== null) {
+    parts.push(`${iterationsRemaining} turnos en esta conversación`)
+  }
+  return parts.join(" · ")
+}
+
 export function ChatInput() {
   const [input, setInput] = useState("")
-  const { sendMessage, isLoading, error } = useChat()
+  const {
+    sendMessage,
+    isLoading,
+    error,
+    dailyRemaining,
+    iterationsRemaining,
+    currentConversationId,
+  } = useChat()
+
+  const dailyBlocked = dailyRemaining !== null && dailyRemaining <= 0
+  const iterationsBlocked =
+    currentConversationId !== null &&
+    iterationsRemaining !== null &&
+    iterationsRemaining <= 0
+  const blocked = dailyBlocked || iterationsBlocked
+  const disabled = blocked || isLoading || !input.trim()
+
+  const usageHint = buildUsageHint(dailyRemaining, iterationsRemaining)
+  const showUsageHint =
+    usageHint.length > 0 &&
+    ((dailyRemaining !== null && dailyRemaining <= 2) ||
+      (iterationsRemaining !== null && iterationsRemaining <= 1))
+
+  const blockedMessage = dailyBlocked
+    ? "Llegaste al límite de mensajes de hoy. Volvé mañana."
+    : iterationsBlocked
+      ? "Esta conversación llegó a su límite de turnos. Iniciá una nueva."
+      : null
 
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault()
-    if (input.trim() && !isLoading) {
+    if (input.trim() && !blocked && !isLoading) {
       sendMessage(input)
       setInput("")
     }
@@ -32,28 +73,37 @@ export function ChatInput() {
             value={input}
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={handleKeyDown}
-            placeholder="Escribe tu pregunta sobre inglés técnico..."
+            placeholder={
+              blocked
+                ? blockedMessage ?? "No podés enviar mensajes ahora."
+                : "Escribe tu pregunta sobre inglés técnico..."
+            }
             rows={1}
             className="max-h-32 min-h-[44px] flex-1 resize-none bg-transparent px-3 py-2.5 text-sm outline-none placeholder:text-muted-foreground"
             style={{
               height: "auto",
               overflowY: input.split("\n").length > 3 ? "auto" : "hidden",
             }}
-            disabled={isLoading}
+            disabled={isLoading || blocked}
           />
           <Button
             type="submit"
             size="icon"
-            disabled={!input.trim() || isLoading}
+            disabled={disabled}
             className="h-10 w-10 shrink-0"
           >
             <Send className="h-4 w-4" />
             <span className="sr-only">Enviar mensaje</span>
           </Button>
         </div>
-        {error && (
+        {(error || blockedMessage) && (
           <p className="mt-2 text-center text-xs font-medium text-destructive">
-            {error}
+            {blockedMessage ?? error}
+          </p>
+        )}
+        {showUsageHint && !blocked && (
+          <p className="mt-2 text-center text-xs text-muted-foreground">
+            {usageHint}
           </p>
         )}
         <p className="mt-2 text-center text-xs text-muted-foreground">

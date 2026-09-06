@@ -20,6 +20,8 @@ class UserOut(BaseModel):
     email: str | None
     display_name: str | None
     is_registered: bool
+    messages_sent_today: int
+    messages_remaining_today: int
 
     class Config:
         from_attributes = True
@@ -36,10 +38,15 @@ class ConversationOut(BaseModel):
     title: str
     topic: ConversationTopic
     iterations_used: int
+    iterations_remaining: int
     created_at: datetime
 
     class Config:
         from_attributes = True
+
+
+class ConversationUpdate(BaseModel):
+    title: str = Field(..., min_length=1, max_length=120)
 
 
 # ---------- Message ----------

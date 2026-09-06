@@ -1,12 +1,68 @@
 "use client"
 
 import { useEffect, useRef } from "react"
-import { Bot, User } from "lucide-react"
+import { Bot, RefreshCw, User } from "lucide-react"
+import ReactMarkdown from "react-markdown"
 import { useChat } from "@/context/chat-context"
 import { cn } from "@/lib/utils"
+import { Button } from "@/components/ui/button"
+
+function formatTime(iso: string | undefined): string {
+  if (!iso) return ""
+  const date = new Date(iso)
+  if (Number.isNaN(date.getTime())) return ""
+  return date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+}
+
+const markdownComponents = {
+  p: ({ children }: { children?: React.ReactNode }) => (
+    <p className="mb-2 last:mb-0">{children}</p>
+  ),
+  a: ({ href, children }: { href?: string; children?: React.ReactNode }) => (
+    <a
+      href={href}
+      target="_blank"
+      rel="noreferrer"
+      className="underline underline-offset-2"
+    >
+      {children}
+    </a>
+  ),
+  ul: ({ children }: { children?: React.ReactNode }) => (
+    <ul className="mb-2 list-disc space-y-0.5 pl-5 last:mb-0">{children}</ul>
+  ),
+  ol: ({ children }: { children?: React.ReactNode }) => (
+    <ol className="mb-2 list-decimal space-y-0.5 pl-5 last:mb-0" start={1}>
+      {children}
+    </ol>
+  ),
+  li: ({ children }: { children?: React.ReactNode }) => <li>{children}</li>,
+  code: ({ children }: { children?: React.ReactNode }) => (
+    <code className="rounded bg-black/10 px-1 py-0.5 font-mono text-[13px]">
+      {children}
+    </code>
+  ),
+  pre: ({ children }: { children?: React.ReactNode }) => (
+    <pre className="my-2 overflow-x-auto rounded-lg bg-black/80 p-3 text-xs text-white last:mb-0">
+      {children}
+    </pre>
+  ),
+  h1: ({ children }: { children?: React.ReactNode }) => (
+    <h1 className="mb-2 text-lg font-semibold last:mb-0">{children}</h1>
+  ),
+  h2: ({ children }: { children?: React.ReactNode }) => (
+    <h2 className="mb-2 text-base font-semibold last:mb-0">{children}</h2>
+  ),
+  h3: ({ children }: { children?: React.ReactNode }) => (
+    <h3 className="mb-1.5 text-sm font-semibold last:mb-0">{children}</h3>
+  ),
+  strong: ({ children }: { children?: React.ReactNode }) => (
+    <strong className="font-semibold">{children}</strong>
+  ),
+}
 
 export function ChatMessages() {
-  const { messages, sendMessage } = useChat()
+  const { messages, sendMessage, retryLastMessage } = useChat()
   const messagesEndRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
@@ -79,12 +135,45 @@ export function ChatMessages() {
                   : "bg-muted text-foreground"
               )}
             >
-              <p className="whitespace-pre-wrap text-sm leading-relaxed">
-                {message.content}
-                {message.isTyping && (
-                  <span className="ml-1 inline-block h-4 w-1 animate-pulse bg-current" />
-                )}
-              </p>
+              {message.role === "assistant" && !message.isTyping ? (
+                <div className={cn("text-sm leading-relaxed", "[&_pre:first-child]:mt-0")}>
+                  <ReactMarkdown components={markdownComponents}>
+                    {message.content}
+                  </ReactMarkdown>
+                  {message.isError && (
+                    <div className="mt-2">
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        className="gap-2"
+                        onClick={() => retryLastMessage()}
+                      >
+                        <RefreshCw className="h-3.5 w-3.5" />
+                        Reintentar
+                      </Button>
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <p className="whitespace-pre-wrap text-sm leading-relaxed">
+                  {message.content}
+                  {message.isTyping && (
+                    <span className="ml-1 inline-block h-4 w-1 animate-pulse bg-current" />
+                  )}
+                </p>
+              )}
+              {message.createdAt && !message.isTyping && (
+                <p
+                  className={cn(
+                    "mt-1 text-right text-[11px]",
+                    message.role === "user"
+                      ? "text-primary-foreground/70"
+                      : "text-muted-foreground"
+                  )}
+                >
+                  {formatTime(message.createdAt)}
+                </p>
+              )}
             </div>
           </div>
         ))}

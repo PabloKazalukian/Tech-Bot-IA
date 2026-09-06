@@ -22,6 +22,8 @@ export interface AppUser {
   email: string | null
   display_name: string | null
   is_registered: boolean
+  messages_sent_today?: number
+  messages_remaining_today?: number
   name: string
 }
 
