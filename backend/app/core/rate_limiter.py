@@ -18,11 +18,12 @@ def check_message_limits(user: User, conversation: Conversation) -> None:
     conversacion el de iteraciones. Se llama con el row lock ya tomado."""
     _reset_daily_counter_if_needed(user)
 
-    if user.messages_sent_today >= settings.MAX_MESSAGES_PER_DAY:
+    limit = user.daily_message_limit
+    if user.messages_sent_today >= limit:
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
             detail=(
-                f"Limite de {settings.MAX_MESSAGES_PER_DAY} mensajes diarios "
+                f"Limite de {limit} mensajes diarios "
                 "alcanzado. Volve a intentar manana."
             ),
         )

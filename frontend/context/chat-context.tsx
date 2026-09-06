@@ -48,6 +48,7 @@ interface ChatContextType {
   isLoadingConversations: boolean
   conversationsError: string | null
   dailyRemaining: number | null
+  dailyLimit: number | null
   iterationsRemaining: number | null
   sendMessage: (content: string) => void
   retryLastMessage: () => void
@@ -97,6 +98,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     null,
   )
   const [dailyRemaining, setDailyRemaining] = useState<number | null>(null)
+  const [dailyLimit, setDailyLimit] = useState<number | null>(null)
   const [iterationsRemaining, setIterationsRemaining] = useState<number | null>(
     null,
   )
@@ -107,6 +109,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     setDailyRemaining(user?.messages_remaining_today ?? null)
+    setDailyLimit(user?.daily_message_limit ?? null)
   }, [user])
 
   const loadConversations = useCallback(async () => {
@@ -365,6 +368,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         isLoadingConversations,
         conversationsError,
         dailyRemaining,
+        dailyLimit,
         iterationsRemaining,
         sendMessage,
         retryLastMessage,

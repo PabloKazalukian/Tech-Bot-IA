@@ -5,9 +5,9 @@ import { useRouter } from "next/navigation"
 import Link from "next/link"
 import { MessageSquare, Mail, Lock, ArrowLeft } from "lucide-react"
 import { Button } from "@/components/ui/button"
-import { useUser } from "@/context/user-context"
+import { MOCK_AUTH_ENABLED, useUser } from "@/context/user-context"
 import { toast } from "@/hooks/use-toast"
-import { API_BASE_URL, getToken } from "@/lib/api"
+import { API_BASE_URL } from "@/lib/api"
 
 function LoginForm() {
   const [email, setEmail] = useState("")
@@ -29,8 +29,12 @@ function LoginForm() {
   const handleGoogle = async () => {
     setGoogleLoading(true)
     try {
-      const loginUrl = `${API_BASE_URL}/auth/google/login?token=${encodeURIComponent(getToken() ?? "")}`
-      const res = await fetch(loginUrl, { redirect: "manual" })
+      // Fase 1: el token de sesion viaja en la cookie; el login es un redirect simple
+      const loginUrl = `${API_BASE_URL}/auth/google/login`
+      const res = await fetch(loginUrl, {
+        redirect: "manual",
+        credentials: "include",
+      })
       if (
         res.type === "opaqueredirect" ||
         res.status === 301 ||
@@ -100,59 +104,64 @@ function LoginForm() {
             </p>
           </div>
 
-          <div className="relative">
-            <div className="absolute inset-0 flex items-center">
-              <span className="w-full border-t" />
-            </div>
-            <div className="relative flex justify-center text-xs uppercase">
-              <span className="bg-background px-2 text-muted-foreground">
-                o con email (demo)
-              </span>
-            </div>
-          </div>
-
-          {/* Form mock (solo UI; el backend no tiene login por password) */}
-          <form onSubmit={handleSubmit} className="space-y-4">
-            <div className="space-y-2">
-              <label htmlFor="email" className="text-sm font-medium">
-                Correo electrónico
-              </label>
+          {MOCK_AUTH_ENABLED && (
+            <>
               <div className="relative">
-                <Mail className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-                <input
-                  id="email"
-                  type="email"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder="tu@email.com"
-                  className="w-full rounded-lg border border-input bg-background py-2.5 pl-10 pr-4 text-sm outline-none focus:ring-2 focus:ring-ring"
-                  required
-                />
+                <div className="absolute inset-0 flex items-center">
+                  <span className="w-full border-t" />
+                </div>
+                <div className="relative flex justify-center text-xs uppercase">
+                  <span className="bg-background px-2 text-muted-foreground">
+                    o con email (demo)
+                  </span>
+                </div>
               </div>
-            </div>
 
-            <div className="space-y-2">
-              <label htmlFor="password" className="text-sm font-medium">
-                Contraseña
-              </label>
-              <div className="relative">
-                <Lock className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-                <input
-                  id="password"
-                  type="password"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder="••••••••"
-                  className="w-full rounded-lg border border-input bg-background py-2.5 pl-10 pr-4 text-sm outline-none focus:ring-2 focus:ring-ring"
-                  required
-                />
-              </div>
-            </div>
+              {/* Form mock (solo UI; el backend no tiene login por password).
+                  Solo visible con NEXT_PUBLIC_MOCK_AUTH=true. */}
+              <form onSubmit={handleSubmit} className="space-y-4">
+                <div className="space-y-2">
+                  <label htmlFor="email" className="text-sm font-medium">
+                    Correo electrónico
+                  </label>
+                  <div className="relative">
+                    <Mail className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+                    <input
+                      id="email"
+                      type="email"
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value)}
+                      placeholder="tu@email.com"
+                      className="w-full rounded-lg border border-input bg-background py-2.5 pl-10 pr-4 text-sm outline-none focus:ring-2 focus:ring-ring"
+                      required
+                    />
+                  </div>
+                </div>
 
-            <Button type="submit" className="w-full">
-              Iniciar sesión
-            </Button>
-          </form>
+                <div className="space-y-2">
+                  <label htmlFor="password" className="text-sm font-medium">
+                    Contraseña
+                  </label>
+                  <div className="relative">
+                    <Lock className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+                    <input
+                      id="password"
+                      type="password"
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      placeholder="••••••••"
+                      className="w-full rounded-lg border border-input bg-background py-2.5 pl-10 pr-4 text-sm outline-none focus:ring-2 focus:ring-ring"
+                      required
+                    />
+                  </div>
+                </div>
+
+                <Button type="submit" className="w-full">
+                  Iniciar sesión
+                </Button>
+              </form>
+            </>
+          )}
 
           {/* Footer */}
           <p className="text-center text-sm text-muted-foreground">

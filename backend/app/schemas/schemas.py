@@ -9,8 +9,7 @@ from app.models.message import MessageRole
 
 # ---------- Auth ----------
 class AnonymousSessionResponse(BaseModel):
-    access_token: str
-    token_type: str = "bearer"
+    # El access_token viaja en la cookie httpOnly (Fase 1), NO en el body.
     anonymous_id: uuid.UUID
 
 
@@ -22,6 +21,7 @@ class UserOut(BaseModel):
     is_registered: bool
     messages_sent_today: int
     messages_remaining_today: int
+    daily_message_limit: int
 
     class Config:
         from_attributes = True

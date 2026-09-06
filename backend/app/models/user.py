@@ -25,7 +25,14 @@ class User(Base):
 
     is_registered: Mapped[bool] = mapped_column(Boolean, default=False)
 
-    # hash SHA-256 de la IP + salt (respaldo de identidad; nunca se guarda la IP cruda)
+    # id de la cookie de dispositivo persistente (Fase 1). Reemplaza al ip_hash
+    # como clave de reconocimiento de la identidad anonima.
+    device_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), index=True, nullable=True
+    )
+
+    # hash SHA-256 de la IP + salt (senal secundaria de abuso; ya NO determina
+    # que cuenta se devuelve. Se conserva solo con fines de deteccion de abuso).
     ip_hash: Mapped[str | None] = mapped_column(String(64), index=True, nullable=True)
 
     # --- control de uso diario ---
@@ -44,7 +51,18 @@ class User(Base):
     def messages_remaining_today(self) -> int:
         from app.config import settings
 
+        limit = self.daily_message_limit
         # reset diario espejo del rate limiter: se muestra el maximo si cambio de dia
         if self.usage_reset_date != date.today():
+            return limit
+        return max(limit - self.messages_sent_today, 0)
+
+    @property
+    def daily_message_limit(self) -> int:
+        """Limite diario segun rol: los anonimos (TRIAL) tienen un limite bajo,
+        los REGISTERED uno generoso (decision de diseno de Fase 1 del plan)."""
+        from app.config import settings
+
+        if self.is_registered:
             return settings.MAX_MESSAGES_PER_DAY
-        return max(settings.MAX_MESSAGES_PER_DAY - self.messages_sent_today, 0)
+        return settings.MAX_MESSAGES_PER_DAY_TRIAL

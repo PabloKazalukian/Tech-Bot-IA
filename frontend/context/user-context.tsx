@@ -11,8 +11,11 @@ import {
   type ReactNode,
 } from "react"
 
-import { clearToken, resolveIdentity, type ApiUser } from "@/lib/api"
+import { logout as apiLogout, resolveIdentity, type ApiUser } from "@/lib/api"
 
+// Modo demo SIN backend: SOLO se activa con esta variable explícita. Nunca es
+// un fallback silencioso (Fase 1).
+export const MOCK_AUTH_ENABLED = process.env.NEXT_PUBLIC_MOCK_AUTH === "true"
 const MOCK_NAME_KEY = "techbot_mock_display_name"
 const MOCK_EMAIL_KEY = "techbot_mock_email"
 
@@ -24,6 +27,7 @@ export interface AppUser {
   is_registered: boolean
   messages_sent_today?: number
   messages_remaining_today?: number
+  daily_message_limit?: number
   name: string
 }
 
@@ -40,14 +44,14 @@ interface UserContextType {
 const UserContext = createContext<UserContextType | undefined>(undefined)
 
 function getMockName(): string | null {
-  if (typeof window === "undefined") return null
+  if (!MOCK_AUTH_ENABLED || typeof window === "undefined") return null
   return localStorage.getItem(MOCK_NAME_KEY)
 }
 
 function toAppUser(api: ApiUser): AppUser {
   return {
     ...api,
-    name: api.display_name ?? getMockName() ?? "Invitado",
+    name: api.display_name ?? "Invitado",
   }
 }
 
@@ -77,9 +81,17 @@ export function UserProvider({ children }: { children: ReactNode }) {
         const identity = await resolveIdentity()
         setUser(toAppUser(identity.user))
       } catch {
-        // sin backend disponible: modo invitado local para que la UI no se rompa
-        clearToken()
-        setUser(localGuest())
+        if (MOCK_AUTH_ENABLED) {
+          // modo demo explícito (NEXT_PUBLIC_MOCK_AUTH=true)
+          setUser(localGuest())
+        } else {
+          // sin backend y sin mock: no inventamos identidad; la UI muestra el
+          // estado sin sesion y los errores de conexion al usar el chat.
+          console.warn(
+            "UserProvider: no se pudo resolver la identidad (backend caido).",
+          )
+          setUser(null)
+        }
       } finally {
         setStatus("ready")
       }
@@ -95,7 +107,7 @@ export function UserProvider({ children }: { children: ReactNode }) {
   }, [initialize])
 
   const login = useCallback((email: string) => {
-    if (typeof window === "undefined") return
+    if (!MOCK_AUTH_ENABLED || typeof window === "undefined") return
     const name = email.split("@")[0] || "Usuario"
     localStorage.setItem(MOCK_NAME_KEY, name)
     localStorage.setItem(MOCK_EMAIL_KEY, email)
@@ -107,12 +119,16 @@ export function UserProvider({ children }: { children: ReactNode }) {
   }, [])
 
   const logout = useCallback(() => {
-    clearToken()
     if (typeof window !== "undefined") {
       localStorage.removeItem(MOCK_NAME_KEY)
       localStorage.removeItem(MOCK_EMAIL_KEY)
     }
-    void initialize()
+    // Fase 1: el backend invalida la cookie y crea una cuenta anonima NUEVA.
+    void apiLogout()
+      .catch(() => {
+        console.warn("UserProvider: fallo el logout en el backend.")
+      })
+      .then(() => initialize())
   }, [initialize])
 
   const value = useMemo<UserContextType>(

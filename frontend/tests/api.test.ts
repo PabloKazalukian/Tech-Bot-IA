@@ -1,8 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { ApiError, streamChatMessage } from "@/lib/api"
 
-const TOKEN_KEY = "techbot_access_token"
-
 function sseResponse(chunks: string[], status = 200): Response {
   const stream = new ReadableStream<Uint8Array>({
     start(controller) {
@@ -33,7 +31,6 @@ afterEach(() => {
 
 describe("streamChatMessage (parser SSE)", () => {
   it("procesa meta→tokens→done, llama onToken en orden y devuelve el resultado", async () => {
-    localStorage.setItem(TOKEN_KEY, "tok-1")
     stubFetch(
       sseResponse([`${META}\n\n${TOKEN_A}\n\n${TOKEN_B}\n\n${DONE}\n\n`]),
     )
@@ -51,10 +48,10 @@ describe("streamChatMessage (parser SSE)", () => {
 
     const [url, init] = vi.mocked(fetch).mock.calls[0]
     expect(url).toBe("http://localhost:8000/conversations/c1/messages/stream")
-    expect(init?.headers).toMatchObject({
-      Authorization: "Bearer tok-1",
-      "Content-Type": "application/json",
-    })
+    // Fase 1: la sesion viaja en cookie httpOnly -> no hay header Authorization
+    expect(init?.credentials).toBe("include")
+    expect(init?.headers).not.toHaveProperty("Authorization")
+    expect(init?.headers).toMatchObject({ "Content-Type": "application/json" })
     expect(JSON.parse(init?.body as string)).toEqual({ content: "hola" })
   })
 

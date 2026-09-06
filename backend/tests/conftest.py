@@ -19,6 +19,7 @@ from app.main import app
 
 # Límites deterministas para los tests (independiente de .env)
 settings.MAX_MESSAGES_PER_DAY = 4
+settings.MAX_MESSAGES_PER_DAY_TRIAL = 2
 settings.MAX_ITERATIONS_PER_CONVERSATION = 2
 
 

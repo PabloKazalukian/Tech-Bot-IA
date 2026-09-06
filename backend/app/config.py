@@ -33,7 +33,8 @@ class Settings(BaseSettings):
     GROQ_MODEL: str = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
 
     # --- Rate limiting ---
-    MAX_MESSAGES_PER_DAY: int = os.getenv("MAX_MESSAGES_PER_DAY")
+    MAX_MESSAGES_PER_DAY: int = os.getenv("MAX_MESSAGES_PER_DAY")  # cuenta REGISTERED
+    MAX_MESSAGES_PER_DAY_TRIAL: int = os.getenv("MAX_MESSAGES_PER_DAY_TRIAL")  # cuenta anonima (Fase 1)
     MAX_ITERATIONS_PER_CONVERSATION: int = os.getenv("MAX_ITERATIONS_PER_CONVERSATION")  # pares prompt/respuesta por conversacion
 
     # --- Identidad anonima (hash de IP) ---

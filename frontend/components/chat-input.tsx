@@ -7,11 +7,12 @@ import { useChat } from "@/context/chat-context"
 
 function buildUsageHint(
   dailyRemaining: number | null,
+  dailyLimit: number | null,
   iterationsRemaining: number | null,
 ): string {
   const parts: string[] = []
   if (dailyRemaining !== null) {
-    parts.push(`Quedan ${dailyRemaining} de 4 mensajes hoy`)
+    parts.push(`Quedan ${dailyRemaining} de ${dailyLimit ?? 4} mensajes hoy`)
   }
   if (iterationsRemaining !== null) {
     parts.push(`${iterationsRemaining} turnos en esta conversación`)
@@ -26,6 +27,7 @@ export function ChatInput() {
     isLoading,
     error,
     dailyRemaining,
+    dailyLimit,
     iterationsRemaining,
     currentConversationId,
   } = useChat()
@@ -38,7 +40,7 @@ export function ChatInput() {
   const blocked = dailyBlocked || iterationsBlocked
   const disabled = blocked || isLoading || !input.trim()
 
-  const usageHint = buildUsageHint(dailyRemaining, iterationsRemaining)
+  const usageHint = buildUsageHint(dailyRemaining, dailyLimit, iterationsRemaining)
   const showUsageHint =
     usageHint.length > 0 &&
     ((dailyRemaining !== null && dailyRemaining <= 2) ||

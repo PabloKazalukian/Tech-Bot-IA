@@ -11,9 +11,15 @@ logger = logging.getLogger("app.requests")
 
 def _resolve_user_id(request: Request) -> str:
     auth = request.headers.get("authorization", "")
-    if not auth.lower().startswith("bearer "):
+    token: str | None = None
+    if auth.lower().startswith("bearer "):
+        token = auth.split(" ", 1)[1].strip()
+    else:
+        # Fase 1: el JWT tambien viaja en la cookie httpOnly
+        token = request.cookies.get("access_token")
+    if not token:
         return "anon"
-    user_id = decode_access_token(auth.split(" ", 1)[1].strip())
+    user_id = decode_access_token(token)
     if not user_id:
         return "anon"
     return f"user-{str(user_id)[:8]}"

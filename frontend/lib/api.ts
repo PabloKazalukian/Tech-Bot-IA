@@ -1,5 +1,3 @@
-const TOKEN_KEY = "techbot_access_token"
-
 export interface ApiUser {
   id: string
   anonymous_id: string
@@ -8,11 +6,10 @@ export interface ApiUser {
   is_registered: boolean
   messages_sent_today: number
   messages_remaining_today: number
+  daily_message_limit: number
 }
 
 interface AnonymousSession {
-  access_token: string
-  token_type: string
   anonymous_id: string
 }
 
@@ -29,21 +26,6 @@ export class ApiError extends Error {
 export const API_BASE_URL =
   process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000"
 
-export function getToken(): string | null {
-  if (typeof window === "undefined") return null
-  return localStorage.getItem(TOKEN_KEY)
-}
-
-export function storeToken(token: string): void {
-  if (typeof window === "undefined") return
-  localStorage.setItem(TOKEN_KEY, token)
-}
-
-export function clearToken(): void {
-  if (typeof window === "undefined") return
-  localStorage.removeItem(TOKEN_KEY)
-}
-
 interface ApiFetchOptions {
   method?: string
   body?: unknown
@@ -54,13 +36,13 @@ export async function apiFetch<T>(
   { method = "GET", body }: ApiFetchOptions = {},
 ): Promise<T> {
   const headers: Record<string, string> = {}
-  const token = getToken()
-  if (token) headers.Authorization = `Bearer ${token}`
   if (body !== undefined) headers["Content-Type"] = "application/json"
 
+  // Fase 1: la sesion viaja en cookies httpOnly; no se lee nada de localStorage
   const response = await fetch(`${API_BASE_URL}${path}`, {
     method,
     headers,
+    credentials: "include",
     body: body !== undefined ? JSON.stringify(body) : undefined,
   })
 
@@ -97,37 +79,34 @@ export interface ResolvedIdentity {
 }
 
 /**
- * Flujo de identidad:
- * 1) si hay token valido -> getMe (identificado)
- * 2) si no hay o es invalido -> POST /auth/anonymous: el backend reusa el
- *    usuario por ip_hash o crea uno nuevo; guardamos el token devuelto.
+ * Flujo de identidad (Fase 1):
+ * 1) si la cookie de sesion ya identifica -> getMe
+ * 2) si no (401) -> POST /auth/anonymous: el backend reusa la cuenta del
+ *    dispositivo por cookie persistente `device_id` o crea una nueva; el JWT
+ *    viaja en la cookie httpOnly, nunca en localStorage.
  */
 export async function resolveIdentity(): Promise<ResolvedIdentity> {
-  const token = getToken()
-  if (token) {
-    try {
-      const user = await getMe()
-      return { user, anonymousId: user.anonymous_id }
-    } catch (error) {
-      if (error instanceof ApiError && error.status === 401) {
-        clearToken()
-      } else {
-        throw error
-      }
+  try {
+    const user = await getMe()
+    return { user, anonymousId: user.anonymous_id }
+  } catch (error) {
+    if (!(error instanceof ApiError) || error.status !== 401) {
+      throw error
     }
   }
 
   const session = await fetchAnonymousSession()
-  storeToken(session.access_token)
   const user = await getMe()
   return { user, anonymousId: session.anonymous_id }
 }
 
 export function linkGoogle(): void {
-  const token = getToken()
-  const separator = API_BASE_URL.includes("?") ? "&" : "?"
-  window.location.href =
-    `${API_BASE_URL}/auth/google/login${token ? `${separator}token=${encodeURIComponent(token)}` : ""}`
+  // Fase 1: la cookie ya identifica el dispositivo; no hace falta pasar el token
+  window.location.href = `${API_BASE_URL}/auth/google/login`
+}
+
+export function logout(): Promise<{ anonymous_id: string }> {
+  return apiFetch<{ anonymous_id: string }>("/auth/logout", { method: "POST" })
 }
 
 // ---------- Chat ----------
@@ -217,13 +196,16 @@ export async function streamChatMessage(
   onToken: (token: string) => void,
 ): Promise<StreamChatResult> {
   const headers: Record<string, string> = {}
-  const token = getToken()
-  if (token) headers.Authorization = `Bearer ${token}`
   headers["Content-Type"] = "application/json"
 
   const response = await fetch(
     `${API_BASE_URL}/conversations/${conversationId}/messages/stream`,
-    { method: "POST", headers, body: JSON.stringify({ content }) },
+    {
+      method: "POST",
+      headers,
+      credentials: "include",
+      body: JSON.stringify({ content }),
+    },
   )
 
   if (!response.ok) {
