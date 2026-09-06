@@ -1,0 +1,105 @@
+import { fireEvent, render, screen } from "@testing-library/react"
+import { beforeEach, describe, expect, it, vi } from "vitest"
+import type { Message } from "@/context/chat-context"
+import { ChatMessages } from "@/components/chat-messages"
+
+const chat = vi.hoisted(() => ({
+  messages: [] as Message[],
+  sendMessage: vi.fn(),
+  retryLastMessage: vi.fn(),
+}))
+
+vi.mock("@/context/chat-context", () => ({
+  useChat: () => chat,
+}))
+
+beforeEach(() => {
+  chat.messages = []
+  chat.sendMessage.mockClear()
+  chat.retryLastMessage.mockClear()
+})
+
+describe("ChatMessages · estado vacío", () => {
+  it("muestra el titulo y las sugerencias que disparan sendMessage", () => {
+    render(<ChatMessages />)
+    expect(
+      screen.getByRole("heading", { name: "TechEnglish Chat" }),
+    ).toBeInTheDocument()
+    const suggestion = screen.getByRole("button", {
+      name: "¿Cómo escribo un buen commit message?",
+    })
+    fireEvent.click(suggestion)
+    expect(chat.sendMessage).toHaveBeenCalledWith(
+      "¿Cómo escribo un buen commit message?",
+    )
+  })
+})
+
+describe("ChatMessages · render markdown", () => {
+  it("renderiza listas y codigo en el bubble del asistente", () => {
+    chat.messages = [
+      {
+        id: "a1",
+        role: "assistant",
+        content:
+          "# Título\n\n- uno\n- dos\n\nCódigo: `const x = 1`\n\n**negrita** y [link](https://x.com)",
+      },
+    ]
+    render(<ChatMessages />)
+
+    expect(screen.getByRole("heading", { level: 1, name: "Título" })).toBeInTheDocument()
+    expect(screen.getByText("uno")).toBeInTheDocument()
+    expect(screen.getByText("dos")).toBeInTheDocument()
+    expect(screen.getByText("const x = 1")).toBeInTheDocument()
+    expect(screen.getByText("negrita")).toBeInTheDocument()
+    expect(screen.getByRole("link", { name: "link" })).toHaveAttribute(
+      "target",
+      "_blank",
+    )
+  })
+
+  it("preserva lineas de texto plano (sin markdown)", () => {
+    chat.messages = [
+      { id: "a1", role: "assistant", content: "Hola mundo\nsegunda línea" },
+    ]
+    render(<ChatMessages />)
+    expect(screen.getByText(/Hola mundo/)).toBeInTheDocument()
+    expect(screen.getByText(/segunda línea/)).toBeInTheDocument()
+  })
+})
+
+describe("ChatMessages · bubble de error y typing", () => {
+  it("burbuja de error muestra Reintentar y llama retryLastMessage", () => {
+    chat.messages = [
+      {
+        id: "e1",
+        role: "assistant",
+        content: "⚠️ No se pudo conectar con el servidor.",
+        isError: true,
+      },
+    ]
+    render(<ChatMessages />)
+    const retry = screen.getByRole("button", { name: "Reintentar" })
+    fireEvent.click(retry)
+    expect(chat.retryLastMessage).toHaveBeenCalledTimes(1)
+  })
+
+  it("bubble de typing muestra el cursor pulsante", () => {
+    chat.messages = [
+      { id: "t1", role: "assistant", content: "Hola", isTyping: true },
+    ]
+    const { container } = render(<ChatMessages />)
+    expect(screen.getByText("Hola")).toBeInTheDocument()
+    expect(container.querySelector("span.animate-pulse")).toBeInTheDocument()
+  })
+
+  it("mensajes de usuario y asistente se distinguen (roles)", () => {
+    chat.messages = [
+      { id: "u1", role: "user", content: "mi pregunta" },
+      { id: "a1", role: "assistant", content: "la respuesta" },
+    ]
+    render(<ChatMessages />)
+    expect(screen.getByText("mi pregunta")).toBeInTheDocument()
+    expect(screen.getByText("la respuesta")).toBeInTheDocument()
+  })
+})

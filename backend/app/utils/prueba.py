@@ -28,6 +28,7 @@ class prueba:
 
     class Usuario:
         '''Esta diferencia (raise vs return) es conceptualmente importante: raise dice "este error es responsabilidad de quien me llama", return dice "yo mismo resuelvo el caso". En una API, normalmente el manejo de excepciones se hace en una capa más alta (middleware/error handler), así que entender cuándo relanzar y cuándo resolver ahí mismo es justo el tipo de criterio que van a evaluar.'''
+
         nombre:str
         edad:int
 
@@ -43,3 +44,34 @@ class prueba:
                 return a/b
             except ZeroDivisionError:
                 return Exception("No se puede dividir por cero")
+
+pedidos:Pedidos = [
+    {"usuario": "Ana", "producto": "remera", "precio": 1500},
+    {"usuario": "Luis", "producto": "pantalón", "precio": 3000},
+    {"usuario": "Ana", "producto": "medias", "precio": 500},
+]
+def how_many_spent(pedidos:Pedidos)->dict[str,int]:
+    lista_usuarios = {}
+    for i in pedidos:
+        if i["usuario"] not in lista_usuarios:
+            lista_usuarios[i["usuario"]] = i["precio"]
+        else:   
+            lista_usuarios[i["usuario"]] += i["precio"]
+    return lista_usuarios
+    
+def validar_usuario(data: dict) -> bool:
+    if data["nombre"] and data["email"] :
+        return True
+    return False 
+     
+        
+        
+@router.post("/usuarios", response_model=user)
+def crear_usuario(user: user):
+    return user
+
+
+class user(BaseModel):
+    name: str = Field(..., min_length=1, max_length=100)
+    age: int = Field(..., ge=0, le=100)
+        

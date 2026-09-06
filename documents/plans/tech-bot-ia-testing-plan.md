@@ -1,6 +1,6 @@
 # Tech-Bot-IA — Plan de Implementación de Tests Automatizados
 
-> Fecha: 2026-09-05 · Estado: **Planificado (sin implementación)**
+> Fecha: 2026-09-05 · Estado: **Fases A, B y C implementadas y verdes (`pytest`: 14 passed · `npm run test`: 21 passed)**
 > Alcance: backend (FastAPI/SQLAlchemy async/Postgres) y frontend (Next 16/React 19).
 > Estrategia de datos de test: **contenedor Postgres desechable vía Docker**
 > (testcontainers-python), sin tocar la base de desarrollo.
@@ -45,6 +45,41 @@ el código de la app en ejecución:
   estrictamente necesario, se registra explícitamente como excepción y se valida
   con el usuario antes.
 
+## Estado de implementación (2026-09-05)
+
+✅ **Fases A, B y C implementadas y ejecutadas**: `pytest` → **14 passed en ~10 s**
+(con Docker Desktop arriba) + `npm run test` (frontend) → **21 passed** +
+`npx tsc --noEmit` limpio. Archivos: `backend/requirements-dev.txt`,
+`backend/pytest.ini`, `backend/tests/conftest.py`, `test_rate_limits.py`,
+`test_streaming.py`, `test_auth_ownership.py`, `test_sanitization.py`,
+`test_conversation_crud.py`; `frontend/package.json`, `frontend/vitest.config.ts`,
+`frontend/tests/setup.ts`, `frontend/tests/api.test.ts`,
+`frontend/tests/chat-context.test.tsx`, `frontend/tests/chat-messages.test.tsx`,
+`frontend/tests/chat-input.test.tsx`.
+
+Desviaciones/lecciones anotadas de la implementación:
+
+- **`pytest-asyncio==0.26.0`** (no 0.24): única versión que soporta
+  `asyncio_default_test_loop_scope`. Config final: `asyncio_mode = auto` +
+  **loop de sesión único** para fixtures y tests (evita el loop-mismatch de
+  asyncpg entre fixtures y tests).
+- **Dependencia `yield` + `StreamingResponse` bajo `ASGITransport`**: Starlette
+  no siempre reanuda el generador de `get_db` tras un stream → la sesión del
+  request queda abierta y sus row-locks (`FOR UPDATE`) **bloquean el
+  `TRUNCATE`/`DROP` posterior** (hang en teardown). Fix: `_configure_app`
+  trackea las sesiones de request y las cierra en teardown.
+- **Engine de test con `NullPool`** (evita GC-warnings de conexiones huérfanas).
+- **Identity map de la sesión fixture**: el `User` creado por el fixture queda
+  cacheado en la sesión → releer contadores desde la misma sesión devuelve el
+  objeto viejo (daba falsos 0). Los invariantes de estado se leen con una
+  sesión NUEVA (`session_factory`).
+- B3 (stream con cuota agotada): el check ocurre antes del generador → responde
+  **HTTP 429 plano** (no evento SSE `error`). Corregido el caso en el plan.
+- B11: `bleach` con `strip=True` conserva el **texto interno** de la etiqueta
+  (`<script>alert(1)</script>` → `alert(1) hola`); se aserta que no queden tags.
+- B1: orden de filas por `Message.role` (Enum) = declaración (`user` antes que
+  `assistant`), no alfabético.
+
 ## Fase A · Infraestructura backend (entrega ~½ día)
 
 Archivos a crear:
@@ -70,8 +105,9 @@ Archivos a crear:
 `backend/tests/test_rate_limits.py`
 - B1. Usuario 0/4: un envío pasa, contadores incrementan.
 - B2. 5º mensaje del día → **429** en `POST /messages` con detail en español.
-- B3. En `POST /messages/stream` con cuota agotada → **evento `error`** y **cero
-  filas nuevas** (son `conversation` y `usuario` intactos).
+- B3. En `POST /messages/stream` con cuota agotada → **HTTP 429 plano** (el
+  chequeo corre antes del generador) y **cero filas**; son `conversation` y
+  `usuario` intactos.
 - B4. Turnos: conversación a 2/2 → 3er envío → **429** (aunque quede cuota diaria).
 
 `backend/tests/test_streaming.py`
@@ -102,19 +138,34 @@ Archivos a crear:
 
 ## Fase C · Frontend (entrega ~½ día, posterior)
 
-- Agregar a `frontend/` devDeps: `vitest`, `@vitejs/plugin-react`, `jsdom`,
-  `@testing-library/react`, `@testing-library/jest-dom`. Script `npm run test`.
-- `vitest.config.ts` (jsdom) + `tests/setup.ts` (jest-dom).
-- Mock de `@/lib/api` (y de `fetch`): `lib/api.test.ts` para `streamChatMessage`
-  (parser SSE con buffer, eventos meta/token/done/error).
-- `context/chat-context.test.tsx`:
-  - C1. Envío ok → el bubble de typing acumula tokens y `replaceTurn` persiste.
-  - C2. El stream falla → **fallback al endpoint JSON** y contadores de `useChat`.
-  - C3. Burbuja de error con `isError` → `retryLastMessage()` reenvía el último
-    mensaje del usuario.
-  - C4. Límite diario 0 → input bloqueado/deshabilitado.
-- `components/chat-messages.test.tsx`: render markdown (listas/código) en el bubble
-  del asistente.
+✅ **Implementada y verde (2026-09-05)**: `npm run test` → **21 passed**, `npx tsc --noEmit` sin errores.
+
+- devDeps agregadas: `vitest@5.0.0`, `@vitejs/plugin-react@6.1.1`, `jsdom@29.1.1`,
+  `@testing-library/react@16.3.3`, `@testing-library/jest-dom@7.0.1`,
+  `@testing-library/user-event@14.6.7`. Script `"test": "vitest run"`.
+- `vitest.config.ts` (jsdom, `tests/setup.ts` con jest-dom + cleanup + shim
+  `scrollIntoView`) + alias `@` → raíz de `frontend/`.
+- `frontend/tests/api.test.ts` (8 casos): parser SSE (meta→tokens→done), header
+  `Authorization`, buffer entre chunks (evento partido a mitad de JSON), evento
+  `error` → `ApiError`, 429 plano y con `detail` JSON, stream sin `done` → `ApiError`.
+- `frontend/tests/chat-context.test.tsx` (4 casos): C1 envío ok (typing acumula
+  tokens + `replaceTurn` persiste ids reales + contadores), C2 fallback JSON y
+  cuota diaria 0 (sin envío + error), C3 burbuja `isError` → `retryLastMessage`
+  reenvía.
+- `frontend/tests/chat-messages.test.tsx` (4 casos): estado vacío (sugerencias →
+  `sendMessage`), markdown (h1/listas/código/negrita/link), error → Reintentar,
+  typing con cursor pulsante.
+- `frontend/tests/chat-input.test.tsx` (5 casos): envío con Enter limpia input,
+  C4 límite diario 0 → bloqueado + placeholder, límite de turnos → bloqueado,
+  hints de uso restantes.
+- Notas de implementación:
+  - react-markdown no trae tablas sin `remark-gfm` (se renderizan como texto); el
+    caso de tablas quedó fuera del test.
+  - En `chat-context`: `replaceTurn` usa el `assistantMessage` final del resultado
+    (no los tokens parciales acumulados); tras un fallo el mensaje del usuario se
+    conserva y solo se reemplaza el bubble de typing por la burbuja de error.
+  - Los tests del contexto mockean `@/context/user-context` y `@/lib/api` con
+    `importOriginal` (mantiene `ApiError` real para el `instanceof` del catch).
 
 ## Fase D · CI opcional (no incluida salvo pedido)
 

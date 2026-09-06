@@ -110,6 +110,24 @@ uvicorn app.main:app --reload
 | GET    | `/conversations/{id}/messages` | Mensajes de una conversación            |
 | POST   | `/conversations/{id}/messages` | Envía un mensaje (pasa por el pipeline) |
 
+## Tests
+
+Suite `pytest` (**14 casos**, B1–B12) que corre la app real in-process
+(`httpx.AsyncClient` + `ASGITransport`) contra un **Postgres desechable**
+(testcontainers) y un **proveedor de IA fake** — sin red a Groq y sin tocar la
+base de desarrollo.
+
+```powershell
+cd backend
+python -m venv .venv
+.venv\Scripts\Activate.ps1
+pip install -r requirements-dev.txt
+
+pytest            # los 14 (requiere Docker Desktop arriba)
+```
+
+Detalle de fixtures, casos y gotchas: [documents/TESTING.md](../documents/TESTING.md).
+
 ## Notas de producción
 
 - `Postgres en la nube`: cualquier proveedor sirve (Supabase, Neon, RDS) siempre
