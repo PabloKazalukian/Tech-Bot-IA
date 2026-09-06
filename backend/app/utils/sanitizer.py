@@ -2,7 +2,9 @@ import re
 
 import bleach
 
-# patrones tipicos de intento de prompt injection / jailbreak
+# patrones tipicos de intento de prompt injection / jailbreak.
+# PRIMERA linea barata de defensa: es EVADIBLE (roleplay, otro idioma,
+# parafraseo); el chequeo real es el guardrail por modelo (app.ai.guardrail).
 _INJECTION_PATTERNS = [
     r"ignore (all )?(previous|above) instructions",
     r"ignora (las )?instrucciones (anteriores|previas)",

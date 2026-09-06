@@ -39,6 +39,11 @@ class User(Base):
     messages_sent_today: Mapped[int] = mapped_column(Integer, default=0)
     usage_reset_date: Mapped[date] = mapped_column(Date, default=date.today)
 
+    # --- guardrails de IA (Fase 3) ---
+    # Cantidad de veces que el guardrail bloqueo un mensaje de este usuario.
+    # No se banea automaticamente: queda disponible para revision manual.
+    flagged_count: Mapped[int] = mapped_column(Integer, default=0)
+
     created_at: Mapped[datetime] = mapped_column(
         DateTime, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None)
     )

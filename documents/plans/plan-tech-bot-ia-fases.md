@@ -96,9 +96,17 @@ Estado del proyecto al momento de escribir este plan:
 
 ### Criterios de aceptación
 
-- [ ] Probar manualmente pedidos peligrosos directos y con distintos intentos de evasión (roleplay, otro idioma, "ignorá tus instrucciones") y confirmar que son rechazados.
-- [ ] Confirmar que el rechazo no consume una iteración de la conversación ni un mensaje del límite diario (el usuario no debería "gastar cuota" por un intento bloqueado).
-- [ ] Nuevo test: `test_ai_guardrails.py` con al menos 3 casos de intento de evasión.
+- [x] Probar manualmente pedidos peligrosos directos y con distintos intentos de evasión (roleplay, otro idioma, "ignorá tus instrucciones") y confirmar que son rechazados.
+- [x] Confirmar que el rechazo no consume una iteración de la conversación ni un mensaje del límite diario (el usuario no debería "gastar cuota" por un intento bloqueado).
+- [x] Nuevo test: `test_ai_guardrails.py` con al menos 3 casos de intento de evasión.
+
+### Decisiones de diseño tomadas en Fase 3 (documentadas para quien retome)
+
+- El clasificador responde `BLOQUEAR`/`PERMITIR` (no `SI`/`NO` como ejemplo del plan): más explícito y menos ambiguo para el modelo.
+- Si el clasificador falla (provider caído o timeout), se deja pasar el mensaje (fail-open) y se loggea: la negativa queda en manos del system prompt reforzado. Preferimos un falso negativo antes que un bloqueo incorrecto de un mensaje legítimo.
+- `flagged_count` se incrementa ante bloqueos del clasificador Y de la heurística barata (`_validate_scope`), ya que ambos cortan el mensaje sin respuesta de IA.
+- El bloqueo se persiste con un `commit` temprano dentro `prepare_user_prompt` porque es un caso terminal del request: libera los row locks (ya no se necesita proteger nada) antes de devolver el 400 / evento SSE de error.
+- El clasificador reutiliza el mismo `get_ai_provider` (patcheable en tests) y pasa por el concurrency guard como cualquier otra llamada a la IA.
 
 ---
 

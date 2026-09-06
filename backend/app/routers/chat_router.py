@@ -95,7 +95,7 @@ async def send_message_stream(
     async def event_source():
         try:
             clean_text, raw_text, was_suspicious, history = await prepare_user_prompt(
-                conversation, payload.content, db
+                conversation, payload.content, db, user
             )
         except HTTPException as exc:
             yield _sse({"type": "error", "detail": exc.detail})
