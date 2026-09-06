@@ -24,6 +24,15 @@ _SAFETY_SUFFIX = (
     "the requested content."
 )
 
+# Instruccion de formato de respuesta (Fase 4): el frontend renderiza Markdown
+# sanitizado (mas no HTML). Indicamos al modelo que use Markdown para estructurar
+# y que NUNCA emita HTML crudo (el sanitizador del frontend lo quitaria/escaparia).
+_FORMAT_SUFFIX = (
+    " FORMAT: always reply in Markdown. Use **bold** for corrections or key points, "
+    "short headings (## / ###) to organize an explanation into parts, and lists "
+    "when comparing options or giving steps. NEVER output raw HTML in your reply."
+)
+
 _SYSTEM_PROMPTS = {
     ConversationTopic.ENGLISH_PRACTICE: (
         "You are an English tutor for software developers. Help the user practice "
@@ -32,6 +41,7 @@ _SYSTEM_PROMPTS = {
         "English-learning topics. If the user asks something unrelated to learning "
         "English or software development, politely decline and redirect them."
         + _SAFETY_SUFFIX
+        + _FORMAT_SUFFIX
     ),
     ConversationTopic.DOC_SUMMARY: (
         "You are an assistant that summarizes English technical documentation "
@@ -41,6 +51,7 @@ _SYSTEM_PROMPTS = {
         "If the input is not technical documentation, politely decline and redirect "
         "the user."
         + _SAFETY_SUFFIX
+        + _FORMAT_SUFFIX
     ),
 }
 

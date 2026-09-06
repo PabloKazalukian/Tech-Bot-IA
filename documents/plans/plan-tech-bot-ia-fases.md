@@ -126,9 +126,15 @@ Estado del proyecto al momento de escribir este plan:
 
 ### Criterios de aceptación
 
-- [ ] Las respuestas del bot muestran negrita, títulos y listas correctamente en la UI.
-- [ ] Ningún HTML crudo devuelto por el modelo se inserta directamente en el DOM sin pasar por el sanitizador.
-- [ ] El streaming en vivo no se ve roto o con artefactos visuales por Markdown incompleto.
+- [x] Las respuestas del bot muestran negrita, títulos y listas correctamente en la UI.
+- [x] Ningún HTML crudo devuelto por el modelo se inserta directamente en el DOM sin pasar por el sanitizador.
+- [x] El streaming en vivo no se ve roto o con artefactos visuales por Markdown incompleto.
+
+### Decisiones de diseño tomadas en Fase 4 (documentadas para quien retome)
+
+- `react-markdown` ya estaba instalado y con los renderers de estilo definidos; solo hacía falta el sanitizador. Se agregó `rehype-sanitize` y se pasó como `rehypePlugins`.
+- El streaming ya resuelve el Markdown parcial: la burbuja en vivo (`isTyping`) renderiza texto plano con `whitespace-pre-wrap` y solo se aplica Markdown al mensaje final ya completo. No se tocó esa lógica.
+- `rehypeRaw` NO se usa: las etiquetas HTML crudas del modelo se eliminan (no se insertan en el DOM). Un test lo verifica (script/img ausentes del DOM).
 
 ---
 

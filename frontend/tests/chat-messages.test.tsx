@@ -66,6 +66,25 @@ describe("ChatMessages · render markdown", () => {
     expect(screen.getByText(/Hola mundo/)).toBeInTheDocument()
     expect(screen.getByText(/segunda línea/)).toBeInTheDocument()
   })
+
+  it("no renderiza HTML crudo del modelo como DOM (sanitizado)", () => {
+    chat.messages = [
+      {
+        id: "a1",
+        role: "assistant",
+        content:
+          "Texto **ok** <script>alert('x')</script> <img src=x onerror=alert(1)>",
+      },
+    ]
+    const { container } = render(<ChatMessages />)
+    expect(container.querySelector("script")).toBeNull()
+    expect(container.querySelector("img")).toBeNull()
+    const bubble = container.querySelector('[class*="rounded-2xl"]')
+    // el markdown normal sobrevive; las etiquetas HTML crudas se eliminan
+    expect(bubble?.textContent).toContain("Texto")
+    expect(bubble?.textContent).not.toContain("<img")
+    expect(bubble?.textContent).not.toContain("<script")
+  })
 })
 
 describe("ChatMessages · bubble de error y typing", () => {

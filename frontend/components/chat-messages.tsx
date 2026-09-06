@@ -3,6 +3,7 @@
 import { useEffect, useRef } from "react"
 import { Bot, RefreshCw, User } from "lucide-react"
 import ReactMarkdown from "react-markdown"
+import rehypeSanitize from "rehype-sanitize"
 import { useChat } from "@/context/chat-context"
 import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
@@ -137,7 +138,10 @@ export function ChatMessages() {
             >
               {message.role === "assistant" && !message.isTyping ? (
                 <div className={cn("text-sm leading-relaxed", "[&_pre:first-child]:mt-0")}>
-                  <ReactMarkdown components={markdownComponents}>
+                  <ReactMarkdown
+                    components={markdownComponents}
+                    rehypePlugins={[rehypeSanitize]}
+                  >
                     {message.content}
                   </ReactMarkdown>
                   {message.isError && (
