@@ -6,6 +6,7 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.ai.concurrency_guard import acquire_ai_slot, release_ai_slot
 from app.ai.provider_factory import get_ai_provider
 from app.auth.dependencies import get_current_user
 from app.config import settings
@@ -124,12 +125,16 @@ async def send_message_stream(
 
         collected: list[str] = []
         try:
-            provider = get_ai_provider()
-            async for piece in provider.astream(history):
-                if not piece:
-                    continue
-                collected.append(piece)
-                yield _sse({"type": "token", "content": piece})
+            await acquire_ai_slot()
+            try:
+                provider = get_ai_provider()
+                async for piece in provider.astream(history):
+                    if not piece:
+                        continue
+                    collected.append(piece)
+                    yield _sse({"type": "token", "content": piece})
+            finally:
+                release_ai_slot()
             ai_text = _verify_stream_response("".join(collected))
         except Exception as exc:  # noqa: BLE001 - proveedor o stream roto
             await db.rollback()

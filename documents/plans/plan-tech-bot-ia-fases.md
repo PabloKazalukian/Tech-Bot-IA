@@ -76,10 +76,10 @@ Estado del proyecto al momento de escribir este plan:
 
 ### Criterios de aceptación
 
-- [ ] Simular 5+ requests concurrentes y confirmar que el semáforo limita las llamadas simultáneas a Groq (verificar con logs).
-- [ ] Simular un fallo del proveedor principal (ej. mockear una excepción) y confirmar que el sistema pasa al proveedor de fallback sin que el usuario vea un error.
-- [ ] Confirmar que después del cooldown, el proveedor principal vuelve a intentarse.
-- [ ] Nuevo test: `test_fallback_provider.py` cubriendo al menos el caso "proveedor principal falla → fallback responde".
+- [x] Simular 5+ requests concurrentes y confirmar que el semáforo limita las llamadas simultáneas a Groq (verificar con logs).
+- [x] Simular un fallo del proveedor principal (ej. mockear una excepción) y confirmar que el sistema pasa al proveedor de fallback sin que el usuario vea un error.
+- [x] Confirmar que después del cooldown, el proveedor principal vuelve a intentarse.
+- [x] Nuevo test: `test_fallback_provider.py` cubriendo al menos el caso "proveedor principal falla → fallback responde".
 
 ---
 

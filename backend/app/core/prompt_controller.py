@@ -3,6 +3,7 @@ from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.ai.concurrency_guard import ai_concurrency_guard
 from app.ai.provider_factory import get_ai_provider
 from app.config import settings
 from app.models.conversation import Conversation, ConversationTopic
@@ -107,7 +108,7 @@ async def process_user_prompt(
 
     try:
         provider = get_ai_provider()
-        ai_text = await provider.agenerate(history)
+        ai_text = await ai_concurrency_guard(provider.agenerate, history)
     except Exception as exc:  # noqa: BLE001 - el provider puede fallar de muchas formas
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
