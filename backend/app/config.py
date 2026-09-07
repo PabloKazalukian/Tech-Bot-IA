@@ -7,7 +7,18 @@ load_dotenv()
 class Settings(BaseSettings):
     # --- App ---
     APP_NAME: str = os.getenv("APP_NAME", "Tech Bot IA")
-    ENV: str = os.getenv("ENV")
+    # "development" en local/LAN (http); cualquier otro valor (o default) => "production".
+    ENV: str = os.getenv("ENV", "production")
+
+    @property
+    def is_dev(self) -> bool:
+        return self.ENV == "development"
+
+    @property
+    def cookie_secure_default(self) -> bool:
+        """Dev corre sobre http (localhost/LAN): cookies sin Secure.
+        Prod corre sobre https: cookies con Secure."""
+        return not self.is_dev
 
     # --- Database (Postgres en la nube, ej: Supabase / Neon / RDS) ---
     DATABASE_URL: str = os.getenv("DATABASE_URL")

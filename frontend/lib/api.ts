@@ -39,12 +39,22 @@ export async function apiFetch<T>(
   if (body !== undefined) headers["Content-Type"] = "application/json"
 
   // Fase 1: la sesion viaja en cookies httpOnly; no se lee nada de localStorage
-  const response = await fetch(`${API_BASE_URL}${path}`, {
-    method,
-    headers,
-    credentials: "include",
-    body: body !== undefined ? JSON.stringify(body) : undefined,
-  })
+  let response: Response
+  try {
+    response = await fetch(`${API_BASE_URL}${path}`, {
+      method,
+      headers,
+      credentials: "include",
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+    })
+  } catch (e) {
+    // fallo de red / CORS / DNS: fetch tira "Failed to fetch"
+    console.error(
+      `[api] ${method} ${path} fallo (red/CORS) contra ${API_BASE_URL}:`,
+      e,
+    )
+    throw e
+  }
 
   if (!response.ok) {
     let detail = response.statusText
@@ -53,7 +63,13 @@ export async function apiFetch<T>(
       if (data?.detail) detail = String(data.detail)
     } catch {
       // cuerpo no JSON: dejamos el statusText
+      console.warn(
+        `[api] ${method} ${path} respondio ${response.status} con cuerpo no JSON.`,
+      )
     }
+    console.error(
+      `[api] ${method} ${path} fallo (${response.status}): ${detail}`,
+    )
     throw new ApiError(response.status, detail)
   }
 
@@ -91,8 +107,10 @@ export async function resolveIdentity(): Promise<ResolvedIdentity> {
     return { user, anonymousId: user.anonymous_id }
   } catch (error) {
     if (!(error instanceof ApiError) || error.status !== 401) {
+      console.error("[api] resolveIdentity: getMe fallo (no es un 401):", error)
       throw error
     }
+    console.warn("[api] resolveIdentity: getMe 401, creando sesion anonima.")
   }
 
   const session = await fetchAnonymousSession()
@@ -107,6 +125,24 @@ export function linkGoogle(): void {
 
 export function logout(): Promise<{ anonymous_id: string }> {
   return apiFetch<{ anonymous_id: string }>("/auth/logout", { method: "POST" })
+}
+
+export function register(
+  email: string,
+  password: string,
+  displayName?: string,
+): Promise<ApiUser> {
+  return apiFetch<ApiUser>("/auth/register", {
+    method: "POST",
+    body: { email, password, display_name: displayName },
+  })
+}
+
+export function login(email: string, password: string): Promise<ApiUser> {
+  return apiFetch<ApiUser>("/auth/login", {
+    method: "POST",
+    body: { email, password },
+  })
 }
 
 // ---------- Chat ----------
@@ -198,15 +234,24 @@ export async function streamChatMessage(
   const headers: Record<string, string> = {}
   headers["Content-Type"] = "application/json"
 
-  const response = await fetch(
-    `${API_BASE_URL}/conversations/${conversationId}/messages/stream`,
-    {
-      method: "POST",
-      headers,
-      credentials: "include",
-      body: JSON.stringify({ content }),
-    },
-  )
+  let response: Response
+  try {
+    response = await fetch(
+      `${API_BASE_URL}/conversations/${conversationId}/messages/stream`,
+      {
+        method: "POST",
+        headers,
+        credentials: "include",
+        body: JSON.stringify({ content }),
+      },
+    )
+  } catch (e) {
+    console.error(
+      `[api] streamChatMessage: fallo de red/CORS contra ${API_BASE_URL}:`,
+      e,
+    )
+    throw e
+  }
 
   if (!response.ok) {
     let detail = response.statusText
@@ -216,12 +261,16 @@ export async function streamChatMessage(
     } catch {
       // cuerpo no JSON
     }
+    console.error(
+      `[api] streamChatMessage fallo (${response.status}): ${detail}`,
+    )
     throw new ApiError(response.status, detail)
   }
 
   const reader = response.body?.getReader()
   const decoder = new TextDecoder()
   if (!reader) {
+    console.error("[api] streamChatMessage: el stream no devolvio un body leible.")
     throw new ApiError(response.status, "El stream no devolvio datos.")
   }
 
@@ -253,9 +302,16 @@ export async function streamChatMessage(
   }
 
   for (;;) {
-    const { done, value } = await reader.read()
-    if (done) break
-    buffer += decoder.decode(value, { stream: true })
+    let chunk: { done: boolean; value?: Uint8Array }
+    try {
+      chunk = await reader.read()
+    } catch (e) {
+      // el server corto el stream a mitad de camino (red/cierre inesperado)
+      console.error("[api] streamChatMessage: el stream se corto a mitad:", e)
+      throw e
+    }
+    if (chunk.done) break
+    buffer += decoder.decode(chunk.value, { stream: true })
     const blocks = buffer.split("\n\n")
     buffer = blocks.pop() ?? ""
     for (const block of blocks) handleBlock(block)
@@ -263,6 +319,7 @@ export async function streamChatMessage(
   if (buffer.trim()) handleBlock(buffer)
 
   if (!userMessage || !assistantMessage) {
+    console.error("[api] streamChatMessage: el stream termino sin eventos done.")
     throw new ApiError(
       response.status,
       "El stream termino sin completar la respuesta. Intenta de nuevo.",

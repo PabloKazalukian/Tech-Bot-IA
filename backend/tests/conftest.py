@@ -22,6 +22,9 @@ settings.MAX_MESSAGES_PER_DAY = 4
 settings.MAX_MESSAGES_PER_DAY_TRIAL = 2
 settings.MAX_ITERATIONS_PER_CONVERSATION = 2
 
+# Cookies sin Secure en los tests (mismo criterio que dev: http localhost/LAN)
+settings.ENV = "development"
+
 
 class FakeProvider(BaseAIProvider):
     """Stub del proveedor: chunks deterministas o fallos controlados."""

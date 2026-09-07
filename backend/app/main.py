@@ -21,7 +21,12 @@ logging.getLogger("httpx").setLevel(logging.WARNING)
 app = FastAPI(title=settings.APP_NAME)
 
 # necesario para el flujo de OAuth (Authlib guarda el "state" en la sesion)
-app.add_middleware(SessionMiddleware, secret_key=settings.JWT_SECRET)
+# https_only=False en dev (http localhost/LAN), True en prod (https)
+app.add_middleware(
+    SessionMiddleware,
+    secret_key=settings.JWT_SECRET,
+    https_only=settings.cookie_secure_default,
+)
 
 app.add_middleware(
     CORSMiddleware,

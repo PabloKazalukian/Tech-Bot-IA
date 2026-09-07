@@ -7,6 +7,7 @@ const chat = vi.hoisted(() => ({
   messages: [] as Message[],
   sendMessage: vi.fn(),
   retryLastMessage: vi.fn(),
+  isLoadingMessages: false,
 }))
 
 vi.mock("@/context/chat-context", () => ({
@@ -15,6 +16,7 @@ vi.mock("@/context/chat-context", () => ({
 
 beforeEach(() => {
   chat.messages = []
+  chat.isLoadingMessages = false
   chat.sendMessage.mockClear()
   chat.retryLastMessage.mockClear()
 })
@@ -67,6 +69,32 @@ describe("ChatMessages · render markdown", () => {
     expect(screen.getByText(/segunda línea/)).toBeInTheDocument()
   })
 
+  it("renderiza tablas de GitHub Flavored Markdown como tabla", () => {
+    chat.messages = [
+      {
+        id: "a1",
+        role: "assistant",
+        content:
+          "| Incorrect phrasing | Correct phrasing |\n|--------------------|-------------------|\n| I need to refactor this code. | I need to refactor the code. |",
+      },
+    ]
+    render(<ChatMessages />)
+
+    const table = screen.getByRole("table")
+    expect(table).toBeInTheDocument()
+    expect(screen.getByRole("columnheader", { name: "Incorrect phrasing" })).toBeInTheDocument()
+    expect(screen.getByRole("columnheader", { name: "Correct phrasing" })).toBeInTheDocument()
+    expect(
+      screen.getByRole("cell", { name: "I need to refactor this code." }),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole("cell", { name: "I need to refactor the code." }),
+    ).toBeInTheDocument()
+    // el separador de la tabla no debe quedar como texto visible
+    expect(table.textContent).not.toContain("====")
+    expect(table.textContent).not.toContain("----")
+  })
+
   it("no renderiza HTML crudo del modelo como DOM (sanitizado)", () => {
     chat.messages = [
       {
@@ -84,6 +112,37 @@ describe("ChatMessages · render markdown", () => {
     expect(bubble?.textContent).toContain("Texto")
     expect(bubble?.textContent).not.toContain("<img")
     expect(bubble?.textContent).not.toContain("<script")
+  })
+})
+
+describe("ChatMessages · skeleton de carga de mensajes", () => {
+  it("muestra el skeleton cuando cambia de conversación", () => {
+    chat.isLoadingMessages = true
+    const { container } = render(<ChatMessages />)
+    expect(screen.getByTestId("messages-skeleton")).toBeInTheDocument()
+    expect(
+      container.querySelectorAll('[data-slot="skeleton"]').length,
+    ).toBeGreaterThan(0)
+    // no muestra el bienvenida ni mensajes viejos mientras carga
+    expect(
+      screen.queryByRole("heading", { name: "TechEnglish Chat" }),
+    ).not.toBeInTheDocument()
+  })
+
+  it("no muestra el skeleton si ya hay mensajes cargados", () => {
+    chat.isLoadingMessages = true
+    chat.messages = [{ id: "a1", role: "assistant", content: "ya cargado" }]
+    render(<ChatMessages />)
+    expect(screen.queryByTestId("messages-skeleton")).not.toBeInTheDocument()
+    expect(screen.getByText("ya cargado")).toBeInTheDocument()
+  })
+
+  it("estado vacío sin carga muestra el bienvenida", () => {
+    render(<ChatMessages />)
+    expect(
+      screen.getByRole("heading", { name: "TechEnglish Chat" }),
+    ).toBeInTheDocument()
+    expect(screen.queryByTestId("messages-skeleton")).not.toBeInTheDocument()
   })
 })
 

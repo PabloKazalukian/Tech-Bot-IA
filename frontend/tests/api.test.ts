@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { ApiError, streamChatMessage } from "@/lib/api"
+import { ApiError, login, register, streamChatMessage } from "@/lib/api"
 
 function sseResponse(chunks: string[], status = 200): Response {
   const stream = new ReadableStream<Uint8Array>({
@@ -100,5 +100,82 @@ it("arma eventos que llegan partidos entre chunks (buffer)", async () => {
     )
     expect(err).toBeInstanceOf(ApiError)
     expect(err).toMatchObject({ status: 429, message: "Too Many Requests" })
+  })
+})
+
+describe("register / login (auth manual)", () => {
+  const ME = {
+    id: "u1",
+    anonymous_id: "a1",
+    email: "dev@test.com",
+    display_name: "Dev",
+    is_registered: true,
+    messages_sent_today: 0,
+    messages_remaining_today: 10,
+    daily_message_limit: 10,
+  }
+
+  it("register envia email, password y display_name, y parsea ApiUser", async () => {
+    stubFetch(new Response(JSON.stringify(ME), { status: 200 }))
+    const user = await register("dev@test.com", "super-secret", "Dev")
+    expect(user.email).toBe("dev@test.com")
+    expect(user.is_registered).toBe(true)
+
+    const [url, init] = vi.mocked(fetch).mock.calls[0]
+    expect(url).toBe("http://localhost:8000/auth/register")
+    expect(init?.credentials).toBe("include")
+    expect(JSON.parse(init?.body as string)).toEqual({
+      email: "dev@test.com",
+      password: "super-secret",
+      display_name: "Dev",
+    })
+  })
+
+  it("register sin display_name solo envia email y password", async () => {
+    stubFetch(new Response(JSON.stringify(ME), { status: 200 }))
+    await register("dev@test.com", "super-secret")
+    const [, init] = vi.mocked(fetch).mock.calls[0]
+    expect(JSON.parse(init?.body as string)).toEqual({
+      email: "dev@test.com",
+      password: "super-secret",
+      display_name: undefined,
+    })
+  })
+
+  it("login envia credenciales y parsea ApiUser", async () => {
+    stubFetch(new Response(JSON.stringify(ME), { status: 200 }))
+    const user = await login("dev@test.com", "super-secret")
+    expect(user.is_registered).toBe(true)
+
+    const [url, init] = vi.mocked(fetch).mock.calls[0]
+    expect(url).toBe("http://localhost:8000/auth/login")
+    expect(JSON.parse(init?.body as string)).toEqual({
+      email: "dev@test.com",
+      password: "super-secret",
+    })
+  })
+
+  it("login con credenciales invalidas (401) lanza ApiError con el detalle", async () => {
+    stubFetch(
+      new Response(JSON.stringify({ detail: "Correo o contraseña incorrectos." }), {
+        status: 401,
+      }),
+    )
+    const err = await login("dev@test.com", "mala").catch((e: unknown) => e)
+    expect(err).toBeInstanceOf(ApiError)
+    expect(err).toMatchObject({ status: 401, message: "Correo o contraseña incorrectos." })
+  })
+
+  it("register con email duplicado (409) lanza ApiError", async () => {
+    stubFetch(
+      new Response(JSON.stringify({ detail: "Ya existe una cuenta con ese correo." }), {
+        status: 409,
+      }),
+    )
+    const err = await register("dup@test.com", "super-secret").catch(
+      (e: unknown) => e,
+    )
+    expect(err).toBeInstanceOf(ApiError)
+    expect(err).toMatchObject({ status: 409, message: "Ya existe una cuenta con ese correo." })
   })
 })

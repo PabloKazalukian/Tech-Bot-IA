@@ -47,7 +47,8 @@ async def test_anonimo_setea_cookies_http_only_y_no_expone_token(client):
     assert "device_id=" in joined
     assert "httponly" in joined
     assert "samesite=lax" in joined
-    assert "secure" in joined
+    # dev (http localhost/LAN): cookies SIN Secure, si no el browser las descarta
+    assert "secure" not in joined
 
     # expiracion larga: ~1 anio en la cookie de sesion/dispositivo
     assert "max-age=3153600" in joined or "max-age=31536000" in joined

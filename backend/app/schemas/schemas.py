@@ -13,6 +13,17 @@ class AnonymousSessionResponse(BaseModel):
     anonymous_id: uuid.UUID
 
 
+class RegisterRequest(BaseModel):
+    email: str = Field(..., min_length=3, max_length=320)
+    password: str = Field(..., min_length=8, max_length=128)
+    display_name: str | None = Field(None, min_length=1, max_length=100)
+
+
+class LoginRequest(BaseModel):
+    email: str = Field(..., min_length=3, max_length=320)
+    password: str = Field(..., min_length=1, max_length=128)
+
+
 class UserOut(BaseModel):
     id: uuid.UUID
     anonymous_id: uuid.UUID

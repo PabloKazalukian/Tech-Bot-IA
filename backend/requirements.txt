@@ -14,6 +14,7 @@ python-jose[cryptography]==3.3.0
 authlib==1.3.2
 itsdangerous==2.2.0
 httpx==0.27.2
+bcrypt==5.0.0
 
 # IA / LangChain (multi-provider, Groq implementado)
 langchain-core==0.3.15

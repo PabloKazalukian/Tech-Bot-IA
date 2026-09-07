@@ -49,8 +49,10 @@ import {
   ApiError,
   createConversation,
   listConversations,
+  listMessages,
   sendChatMessage,
   streamChatMessage,
+  type ApiMessage,
   type StreamChatResult,
 } from "@/lib/api"
 
@@ -72,6 +74,10 @@ function Probe() {
       <p data-testid="daily">{String(chat.dailyRemaining)}</p>
       <p data-testid="iter">{String(chat.iterationsRemaining)}</p>
       <p data-testid="error">{chat.error ?? "none"}</p>
+      <p data-testid="loading-msgs">{String(chat.isLoadingMessages)}</p>
+      <button onClick={() => void chat.selectConversation("c1")}>
+        seleccionar
+      </button>
     </div>
   )
 }
@@ -115,6 +121,7 @@ async function click(name: string) {
 
 beforeEach(() => {
   vi.mocked(listConversations).mockResolvedValue([])
+  vi.mocked(listMessages).mockReset()
   vi.mocked(sendChatMessage).mockReset()
   vi.mocked(streamChatMessage).mockReset()
 })
@@ -206,6 +213,59 @@ describe("ChatProvider · fallback al endpoint JSON (C2)", () => {
     expect(vi.mocked(createConversation)).not.toHaveBeenCalled()
     expect(vi.mocked(streamChatMessage)).not.toHaveBeenCalled()
     userCtx.user.messages_remaining_today = 4
+  })
+})
+
+describe("ChatProvider · carga de mensajes al seleccionar (C4)", () => {
+  it("isLoadingMessages se enciende al seleccionar y se apaga al resolver", async () => {
+    let resolveMessages!: (value: ApiMessage[]) => void
+    vi.mocked(listMessages).mockImplementation(
+      () =>
+        new Promise<ApiMessage[]>((resolve) => {
+          resolveMessages = resolve
+        }),
+    )
+
+    renderChat()
+    await waitFor(() => expect(screen.getByTestId("daily")).toHaveTextContent("4"))
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "seleccionar" }))
+    })
+    expect(screen.getByTestId("loading-msgs").textContent).toBe("true")
+    // los mensajes viejos se limpian mientras carga
+    expect(screen.getByTestId("msgs").textContent).toBe("none")
+
+    await act(async () => {
+      resolveMessages([
+        { id: "m1", role: "user", content: "hola", created_at: "t" },
+        { id: "m2", role: "assistant", content: "chau", created_at: "t" },
+      ])
+    })
+    await waitFor(() =>
+      expect(screen.getByTestId("loading-msgs").textContent).toBe("false"),
+    )
+    const msgs = screen.getByTestId("msgs").textContent ?? ""
+    expect(msgs).toContain("m1")
+    expect(msgs).toContain("hola")
+    expect(msgs).toContain("m2")
+  })
+
+  it("isLoadingMessages se apaga si la carga falla", async () => {
+    vi.mocked(listMessages).mockRejectedValue(new Error("boom"))
+
+    renderChat()
+    await waitFor(() => expect(screen.getByTestId("daily")).toHaveTextContent("4"))
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "seleccionar" }))
+    })
+    await waitFor(() =>
+      expect(screen.getByTestId("loading-msgs").textContent).toBe("false"),
+    )
+    expect(screen.getByTestId("error").textContent).toBe(
+      "No se pudieron cargar los mensajes de esta conversación.",
+    )
   })
 })
 
