@@ -1,6 +1,6 @@
 # Tech-Bot-IA — Cómo funcionan los tests
 
-> Estado 2026-09-05: **backend `pytest`: 14 passed** · **frontend `vitest`: 21 passed** · `tsc --noEmit` limpio.
+> Estado 2026-09-07: **backend `pytest`: 57 passed** (B1–B12 + auth manual/device/cookies + guardrails + fallback + **auth E2E**) · **frontend `vitest`: 21 passed** · `tsc --noEmit` limpio.
 
 El repo tiene dos suites independientes que verifican los invariantes que se
 validaron a mano al integrar conversaciones + chat. Ambos corren **offline**:
@@ -29,7 +29,7 @@ python -m venv .venv
 pip install -r requirements-dev.txt
 
 # 3. Correr la suite (o un subset)
-pytest                          # los 14
+pytest                          # los 57
 pytest -k b1                    # solo los de "b1"
 pytest -k "b5 or b6"            # streaming
 pytest tests/test_streaming.py  # un archivo
@@ -73,7 +73,7 @@ Las dos opciones de loop en **session** evitan el *loop-mismatch* entre fixtures
 (testcontainers/asyncpg) y tests; es la razón por la que se requiere
 `pytest-asyncio==0.26.0` (las 0.24 no soportan `asyncio_default_test_loop_scope`).
 
-### Qué cubren los 14 casos
+### Qué cubren los casos backend
 
 | Archivo | Casos | Invariantes |
 | --- | --- | --- |
@@ -82,6 +82,31 @@ Las dos opciones de loop en **session** evitan el *loop-mismatch* entre fixtures
 | `test_auth_ownership.py` | B9–B10 | 401 sin token o con token inválido; 404 para conversación ajena (GET/PATCH/DELETE) y sin fuga en la lista del dueño. |
 | `test_sanitization.py` | B11, B11b, B11c | HTML limpiado y `raw_content` auditado; inyección neutralizada; contenido que queda vacío → 400. |
 | `test_conversation_crud.py` | B12 | CRUD completo (crear/listar/renombrar/borrar), título por defecto, título vacío → 422, ids inexistentes → 404. |
+| `test_auth_e2e.py` | A1–A3 | **E2E del flujo de auth**: ciclo completo anónimo → registro (upgradea la MISMA cuenta) → `/me` → logout (cuenta nueva) → login (vuelve a la registrada) → persistencia; login con credenciales incorrectas → 401 sin cookie; email duplicado → 409. |
+
+Otros archivos de la suite (fuera de la numeración B): `test_register_login.py`
+(7), `test_device_session.py` (5), `test_cookies.py` (8), `test_ai_guardrails.py`
+(13), `test_fallback_provider.py` (7) — cubren registro/login manual, sesión de
+dispositivo, cookies por entorno y guardrails/fallback del proveedor de IA.
+
+### E2E de auth (`test_auth_e2e.py`)
+
+Un flujo "de extremo a extremo" de autenticación sobre la app real in-process
+(mismo `client` de `conftest.py`, sin browser ni servidor en un puerto):
+
+1. `POST /auth/anonymous` → sesión anónima con cookies `device_id` + `access_token`.
+2. `POST /auth/register` con esas cookies → upgradea la **misma** cuenta anónima
+   (el `anonymous_id` no cambia) y entrega la cookie de sesión del usuario registrado.
+3. `GET /auth/me` con la cookie del registro → usuario registrado.
+4. `POST /auth/logout` → genera una cuenta anónima **nueva** (mismo dispositivo).
+5. `POST /auth/login` con las credenciales → vuelve a la cuenta registrada original.
+6. Se verifica la persistencia: 1 fila registrada + 1 anónima huérfana del logout.
+
+**Gotcha**: `httpx.AsyncClient` mantiene un **cookie jar** que reenvía solo las
+cookies de respuestas previas — el helper `_request` de este archivo hace
+`client.cookies.clear()` antes de cada request para que el único canal de cookies
+sea el header `Cookie` explícito (si no, `/me` sin cookie devolvería 200 en lugar
+de 401 por reutilizar la sesión anterior).
 
 ### Gotchas de backend (dónde muerde si tocás algo)
 
@@ -168,6 +193,12 @@ npx tsc --noEmit       # typecheck (parte del "done")
 las fixtures de `conftest.py` (NUNCA crear tu propio engine/app). Los invariantes
 de estado se leen con `session_factory()`. Para inyectar la IA:
 `fake_provider(FakeProvider(chunks=[...]))`.
+
+**Backend — flujos de auth o que dependen de cookies**: no reenviar el cookie jar
+del `client` ni asumir que viene vacío. Seguí el patrón de `test_auth_e2e.py`:
+parseá los `Set-Cookie` con `_cookies_from`, mandalos explícitos por header
+`Cookie` y limpiá el jar antes de cada request (`client.cookies.clear()`). El
+test cubre el upgrade anónimo → registro y el ciclo completo de sesión.
 
 **Frontend**: `tests/<archivo>.test.tsx`. Preferí testear a través de la UI
 (Testing Library: `getByRole`, `userEvent`) y mockeá SOLO los bordes

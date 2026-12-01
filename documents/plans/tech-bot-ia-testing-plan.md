@@ -1,6 +1,6 @@
 # Tech-Bot-IA — Plan de Implementación de Tests Automatizados
 
-> Fecha: 2026-09-05 · Estado: **Fases A, B y C implementadas y verdes (`pytest`: 14 passed · `npm run test`: 21 passed)**
+> Fecha: 2026-09-05 · Estado: **Fases A, B y C implementadas y verdes (`pytest`: 57 passed · `npm run test`: 21 passed)**
 > Alcance: backend (FastAPI/SQLAlchemy async/Postgres) y frontend (Next 16/React 19).
 > Estrategia de datos de test: **contenedor Postgres desechable vía Docker**
 > (testcontainers-python), sin tocar la base de desarrollo.
@@ -47,12 +47,13 @@ el código de la app en ejecución:
 
 ## Estado de implementación (2026-09-05)
 
-✅ **Fases A, B y C implementadas y ejecutadas**: `pytest` → **14 passed en ~10 s**
+✅ **Fases A, B y C implementadas y ejecutadas**: `pytest` → **57 passed**
 (con Docker Desktop arriba) + `npm run test` (frontend) → **21 passed** +
 `npx tsc --noEmit` limpio. Archivos: `backend/requirements-dev.txt`,
 `backend/pytest.ini`, `backend/tests/conftest.py`, `test_rate_limits.py`,
 `test_streaming.py`, `test_auth_ownership.py`, `test_sanitization.py`,
-`test_conversation_crud.py`; `frontend/package.json`, `frontend/vitest.config.ts`,
+`test_conversation_crud.py`, `test_auth_e2e.py` (agregado después del plan);
+`frontend/package.json`, `frontend/vitest.config.ts`,
 `frontend/tests/setup.ts`, `frontend/tests/api.test.ts`,
 `frontend/tests/chat-context.test.tsx`, `frontend/tests/chat-messages.test.tsx`,
 `frontend/tests/chat-input.test.tsx`.

@@ -23,7 +23,7 @@ técnico y resumen/traducción de documentación.
 
 | Suite | Comando | Estado | Requisito |
 | --- | --- | --- | --- |
-| Backend | `cd backend && pytest` | 14 passed | Docker Desktop arriba (Postgres desechable vía testcontainers) |
+| Backend | `cd backend && pytest` | 57 passed | Docker Desktop arriba (Postgres desechable vía testcontainers) |
 | Frontend | `cd frontend && npm run test && npx tsc --noEmit` | 21 passed | — |
 
 Ambas suites corren **offline**: sin red a Groq, contra bases/aplicaciones
