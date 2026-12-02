@@ -3,7 +3,6 @@ from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.ai.concurrency_guard import ai_concurrency_guard
 from app.ai.guardrail import is_message_blocked
 from app.ai.provider_factory import get_ai_provider
 from app.config import settings
@@ -80,16 +79,6 @@ def _validate_scope(clean_text: str) -> None:
         )
 
 
-def _verify_ai_response(text: str) -> str:
-    """Chequeo minimo de la respuesta antes de guardarla/mostrarla."""
-    if not text or not text.strip():
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail="La IA no genero una respuesta valida. Intenta de nuevo.",
-        )
-    return text.strip()
-
-
 async def _load_history_as_messages(conversation: Conversation, db: AsyncSession) -> list:
     result = await db.execute(
         select(Message).where(Message.conversation_id == conversation.id).order_by(Message.created_at)
@@ -144,52 +133,3 @@ async def prepare_user_prompt(
     history = await _load_history_as_messages(conversation, db)
     history.append(HumanMessage(content=clean_text))
     return clean_text, raw_text, was_suspicious, history
-
-
-async def process_user_prompt(
-    conversation: Conversation, raw_text: str, db: AsyncSession, user: User
-) -> tuple[Message, Message]:
-    """
-    Pipeline completo (respuesta completa, no streaming):
-    1) sanitiza
-    2) valida scope
-    3) arma historial + llama a la IA (LangChain -> proveedor configurado)
-    4) verifica la respuesta
-    5) persiste ambos mensajes y aumenta los contadores de uso
-    """
-    clean_text, raw_text, was_suspicious, history = await prepare_user_prompt(
-        conversation, raw_text, db, user
-    )
-
-    try:
-        provider = get_ai_provider()
-        ai_text = await ai_concurrency_guard(provider.agenerate, history)
-    except Exception as exc:  # noqa: BLE001 - el provider puede fallar de muchas formas
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail="El proveedor de IA no respondio correctamente. Intenta de nuevo.",
-        ) from exc
-    ai_text = _verify_ai_response(ai_text)
-
-    user_message = Message(
-        conversation_id=conversation.id,
-        role=MessageRole.USER,
-        content=clean_text,
-        raw_content=raw_text if was_suspicious or raw_text != clean_text else None,
-    )
-    assistant_message = Message(
-        conversation_id=conversation.id,
-        role=MessageRole.ASSISTANT,
-        content=ai_text,
-    )
-
-    # solo se incrementa si la IA respondio correctamente
-    conversation.iterations_used += 1
-    user.messages_sent_today += 1
-
-    db.add_all([user_message, assistant_message, conversation, user])
-    await db.commit()
-    await db.refresh(user_message)
-    await db.refresh(assistant_message)
-
-    return user_message, assistant_message
