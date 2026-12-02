@@ -1,7 +1,8 @@
 import uuid
-from datetime import date, datetime, timezone
+import sqlalchemy as sa
+from datetime import datetime, timezone
 
-from sqlalchemy import Boolean, Date, DateTime, Integer, String
+from sqlalchemy import Boolean, DateTime, Index, Integer, String
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -38,7 +39,11 @@ class User(Base):
 
     # --- control de uso diario ---
     messages_sent_today: Mapped[int] = mapped_column(Integer, default=0)
-    usage_reset_date: Mapped[date] = mapped_column(Date, default=date.today)
+    # Momento exacto (UTC) del último reset del contador diario.
+    # Reemplaza a usage_reset_date (DATE) para evitar dependencia de TZ del servidor.
+    usage_reset_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(timezone.utc)
+    )
 
     # --- guardrails de IA (Fase 3) ---
     # Cantidad de veces que el guardrail bloqueo un mensaje de este usuario.
@@ -46,11 +51,34 @@ class User(Base):
     flagged_count: Mapped[int] = mapped_column(Integer, default=0)
 
     created_at: Mapped[datetime] = mapped_column(
-        DateTime, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None)
+        DateTime(timezone=True), default=lambda: datetime.now(timezone.utc)
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        onupdate=lambda: datetime.now(timezone.utc),
+    )
+    # Soft delete: cuando no es NULL, el usuario está "borrado" lógicamente
+    deleted_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True, default=None
     )
 
     conversations: Mapped[list["Conversation"]] = relationship(
         back_populates="user", cascade="all, delete-orphan"
+    )
+
+    # Índices parciales para queries sobre usuarios activos (no borrados)
+    __table_args__ = (
+        Index(
+            "ix_users_active",
+            "anonymous_id",
+            postgresql_where=sa.text("deleted_at IS NULL"),
+        ),
+        Index(
+            "ix_users_device_id_active",
+            "device_id",
+            postgresql_where=sa.text("deleted_at IS NULL"),
+        ),
     )
 
     @property
@@ -58,8 +86,8 @@ class User(Base):
         from app.config import settings
 
         limit = self.daily_message_limit
-        # reset diario espejo del rate limiter: se muestra el maximo si cambio de dia
-        if self.usage_reset_date != date.today():
+        # reset diario: comparamos solo la fecha (UTC) del último reset
+        if self.usage_reset_at is None or self.usage_reset_at.date() != datetime.now(timezone.utc).date():
             return limit
         return max(limit - self.messages_sent_today, 0)
 

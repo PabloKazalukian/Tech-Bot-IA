@@ -1,9 +1,10 @@
 import uuid
+from datetime import datetime, timezone
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.google_oauth import oauth
-from app.auth.jwt_handler import create_access_token
+from app.auth.jwt_handler import create_access_token, decode_access_token
 from app.auth.password import hash_password, verify_password
 from app.config import settings
 from app.core.cookies import (
@@ -36,9 +37,13 @@ class AuthService:
     # Helpers internos
     # ------------------------------------------------------------------ #
     async def _find_anonymous_by_device(self, device_id: uuid.UUID) -> User | None:
+        """Encuentra usuario anónimo activo (no borrado) por device_id."""
         result = await self.db.execute(
             select(User)
-            .where(User.device_id == device_id)
+            .where(
+                User.device_id == device_id,
+                User.deleted_at.is_(None),  # solo usuarios activos
+            )
             .order_by(User.created_at.desc())
             .limit(1)
         )
@@ -145,7 +150,12 @@ class AuthService:
         device_id = self._resolve_device_id(request)
 
         existing = (
-            await self.db.execute(select(User).where(User.google_id == google_id))
+            await self.db.execute(
+                select(User).where(
+                    User.google_id == google_id,
+                    User.deleted_at.is_(None),  # solo usuarios activos
+                )
+            )
         ).scalar_one_or_none()
 
         if existing:
@@ -157,24 +167,26 @@ class AuthService:
                 if get_device_id(request)
                 else None
             )
+            # Si hay usuario anónimo actual, lo marcamos como borrado (soft delete)
+            # y creamos uno NUEVO registrado (para mantener auditoría y no cambiar user_id
+            # de un usuario ya borrado)
             if current_user:
-                current_user.google_id = google_id
-                current_user.email = email
-                current_user.display_name = userinfo.get("name")
-                current_user.is_registered = True
-                target_user = await self._commit_user(current_user, device_id)
-            else:
-                target_user = User(
-                    anonymous_id=uuid.uuid4(),
-                    google_id=google_id,
-                    email=email,
-                    display_name=userinfo.get("name"),
-                    is_registered=True,
-                    device_id=device_id,
-                )
-                self.db.add(target_user)
+                current_user.deleted_at = datetime.now(timezone.utc)
+                self.db.add(current_user)
                 await self.db.commit()
-                await self.db.refresh(target_user)
+            
+            # Crear nuevo usuario registrado (sea que hubo current_user o no)
+            target_user = User(
+                anonymous_id=uuid.uuid4(),
+                google_id=google_id,
+                email=email,
+                display_name=userinfo.get("name"),
+                is_registered=True,
+                device_id=device_id,
+            )
+            self.db.add(target_user)
+            await self.db.commit()
+            await self.db.refresh(target_user)
 
         response = RedirectResponse(
             origin or settings.FRONTEND_URL, status_code=status.HTTP_303_SEE_OTHER
@@ -197,6 +209,25 @@ class AuthService:
     async def logout(self, request: Request) -> JSONResponse:
         device_id = self._resolve_device_id(request)
 
+        # 1. Intentar obtener usuario actual del JWT en cookie para soft-delete
+        access_token = request.cookies.get(ACCESS_TOKEN_COOKIE)
+        if access_token:
+            user_id = decode_access_token(access_token)
+            if user_id:
+                result = await self.db.execute(
+                    select(User).where(
+                        User.id == user_id,
+                        User.deleted_at.is_(None),
+                    )
+                )
+                current_user = result.scalar_one_or_none()
+                if current_user:
+                    # Soft delete: marcar como borrado lógicamente
+                    current_user.deleted_at = datetime.now(timezone.utc)
+                    self.db.add(current_user)
+                    await self.db.commit()
+
+        # 2. Crear nueva sesión anónima para el dispositivo
         new_user = User(anonymous_id=uuid.uuid4(), is_registered=False, device_id=device_id)
         self.db.add(new_user)
         await self.db.commit()
@@ -215,7 +246,12 @@ class AuthService:
         device_id = self._resolve_device_id(request)
         email = payload.email.strip().lower()
 
-        existing = await self.db.execute(select(User).where(User.email == email))
+        existing = await self.db.execute(
+            select(User).where(
+                User.email == email,
+                User.deleted_at.is_(None),  # solo usuarios activos
+            )
+        )
         if existing.scalar_one_or_none():
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
@@ -231,23 +267,23 @@ class AuthService:
         )
 
         if current_user:
-            current_user.email = email
-            current_user.password_hash = hashed
-            current_user.display_name = payload.display_name or email.split("@")[0]
-            current_user.is_registered = True
-            target_user = await self._commit_user(current_user, device_id)
-        else:
-            target_user = User(
-                anonymous_id=uuid.uuid4(),
-                email=email,
-                password_hash=hashed,
-                display_name=payload.display_name or email.split("@")[0],
-                is_registered=True,
-                device_id=device_id,
-            )
-            self.db.add(target_user)
+            # Soft delete del usuario anónimo anterior
+            current_user.deleted_at = datetime.now(timezone.utc)
+            self.db.add(current_user)
             await self.db.commit()
-            await self.db.refresh(target_user)
+        
+        # Crear nuevo usuario registrado (sea que hubo current_user o no)
+        target_user = User(
+            anonymous_id=uuid.uuid4(),
+            email=email,
+            password_hash=hashed,
+            display_name=payload.display_name or email.split("@")[0],
+            is_registered=True,
+            device_id=device_id,
+        )
+        self.db.add(target_user)
+        await self.db.commit()
+        await self.db.refresh(target_user)
 
         response = JSONResponse(
             {
@@ -273,7 +309,12 @@ class AuthService:
     async def login(self, request: Request, payload: LoginRequest) -> JSONResponse:
         email = payload.email.strip().lower()
 
-        result = await self.db.execute(select(User).where(User.email == email))
+        result = await self.db.execute(
+            select(User).where(
+                User.email == email,
+                User.deleted_at.is_(None),  # solo usuarios activos
+            )
+        )
         user = result.scalar_one_or_none()
 
         if not user or not user.password_hash or not verify_password(

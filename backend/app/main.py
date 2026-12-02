@@ -1,13 +1,15 @@
 import logging
 from contextlib import asynccontextmanager
 
+from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import text
 from starlette.middleware.sessions import SessionMiddleware
 
 from app.config import settings
-from app.database import engine
+from app.core.cleanup_job import cleanup_orphaned_anonymous_users
+from app.database import AsyncSessionLocal, engine
 from app.logging_middleware import RequestLoggingMiddleware
 from app.routers import auth_router, chat_router, conversation_router
 
@@ -19,13 +21,40 @@ logging.basicConfig(
 logging.getLogger("uvicorn.access").disabled = True
 logging.getLogger("httpx").setLevel(logging.WARNING)
 
+# Scheduler global para jobs periódicos
+scheduler = AsyncIOScheduler(timezone="UTC")
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     # Startup
+    # Iniciar job de limpieza cada 24 horas (a medianoche UTC)
+    scheduler.add_job(
+        _run_cleanup_job,
+        "cron",
+        hour=0,
+        minute=0,
+        id="cleanup_orphaned_users",
+        replace_existing=True,
+    )
+    scheduler.start()
+    logging.info("Scheduler iniciado: job de limpieza programado a medianoche UTC")
+    
     yield
+    
     # Shutdown
+    scheduler.shutdown(wait=False)
     await engine.dispose()
+
+
+async def _run_cleanup_job() -> None:
+    """Ejecuta el job de limpieza en una sesión propia."""
+    async with AsyncSessionLocal() as db:
+        try:
+            deleted = await cleanup_orphaned_anonymous_users(db, days_old=30)
+            logging.info(f"Job limpieza: {deleted} usuarios anónimos huérfanos borrados")
+        except Exception as e:
+            logging.error(f"Error en job de limpieza: {e}")
 
 
 app = FastAPI(

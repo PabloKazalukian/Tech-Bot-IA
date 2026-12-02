@@ -11,7 +11,7 @@ from langchain_core.messages import BaseMessage
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from testcontainers.postgres import PostgresContainer
 
-from app.ai.base_provider import BaseAIProvider
+from app.ai.base_provider import AIResponse, BaseAIProvider
 from app.auth.dependencies import get_current_user
 from app.config import settings
 from app.database import Base, get_db
@@ -29,14 +29,30 @@ settings.ENV = "development"
 class FakeProvider(BaseAIProvider):
     """Stub del proveedor: chunks deterministas o fallos controlados."""
 
-    def __init__(self, chunks: list[str] | None = None, fail: bool = False) -> None:
+    def __init__(
+        self,
+        chunks: list[str] | None = None,
+        fail: bool = False,
+        input_tokens: int = 10,
+        output_tokens: int = 20,
+    ) -> None:
         self._chunks = chunks if chunks is not None else ["Hola", " desde", " el test"]
         self._fail = fail
+        self._input_tokens = input_tokens
+        self._output_tokens = output_tokens
 
-    async def agenerate(self, messages: list[BaseMessage]) -> str:
+    async def agenerate(self, messages: list[BaseMessage]) -> AIResponse:
         if self._fail:
             raise RuntimeError("fake provider fallo")
-        return "".join(self._chunks)
+        content = "".join(self._chunks)
+        return AIResponse(
+            content=content,
+            input_tokens=self._input_tokens,
+            output_tokens=self._output_tokens,
+            cost_usd=0.000001,  # costo mínimo para tests
+            provider="fake",
+            model="test-model",
+        )
 
     async def astream(self, messages: list[BaseMessage]) -> AsyncIterator[str]:
         if self._fail:
