@@ -1,10 +1,21 @@
 import uuid
 from datetime import datetime
+from typing import Generic, TypeVar
 
 from pydantic import BaseModel, Field
 
 from app.models.conversation import ConversationTopic
 from app.models.message import MessageRole
+
+T = TypeVar("T")
+
+
+class PaginatedResponse(BaseModel, Generic[T]):
+    items: list[T]
+    total: int
+    limit: int
+    offset: int
+    has_more: bool
 
 
 # ---------- Auth ----------
@@ -60,6 +71,10 @@ class ConversationUpdate(BaseModel):
     title: str = Field(..., min_length=1, max_length=120)
 
 
+class ConversationListResponse(PaginatedResponse[ConversationOut]):
+    pass
+
+
 # ---------- Message ----------
 # max_length alineado con MAX_PROMPT_LENGTH (2000) del settings
 class MessageIn(BaseModel):
@@ -74,6 +89,10 @@ class MessageOut(BaseModel):
 
     class Config:
         from_attributes = True
+
+
+class MessageListResponse(PaginatedResponse[MessageOut]):
+    pass
 
 
 class ChatResponse(BaseModel):

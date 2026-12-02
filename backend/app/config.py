@@ -1,14 +1,15 @@
 from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic import Field
 from dotenv import load_dotenv
-import os
 
 load_dotenv()
 
+
 class Settings(BaseSettings):
     # --- App ---
-    APP_NAME: str = os.getenv("APP_NAME", "Tech Bot IA")
-    # "development" en local/LAN (http); cualquier otro valor (o default) => "production".
-    ENV: str = os.getenv("ENV", "production")
+    APP_NAME: str = "Tech Bot IA"
+    # "development" en local/LAN (http); cualquier otro valor => "production".
+    ENV: str = "production"
 
     @property
     def is_dev(self) -> bool:
@@ -21,35 +22,35 @@ class Settings(BaseSettings):
         return not self.is_dev
 
     # --- Database (Postgres en la nube, ej: Supabase / Neon / RDS) ---
-    DATABASE_URL: str = os.getenv("DATABASE_URL")
+    DATABASE_URL: str = Field(..., description="Postgres connection string")
 
     # --- JWT ---
-    JWT_SECRET: str = os.getenv("JWT_SECRET")
-    JWT_ALGORITHM: str = os.getenv("JWT_ALGORITHM", "HS256")
-    JWT_EXPIRE_MINUTES: int = os.getenv("JWT_EXPIRE_MINUTES")
+    JWT_SECRET: str = Field(..., description="Secret key for JWT signing")
+    JWT_ALGORITHM: str = "HS256"
+    JWT_EXPIRE_MINUTES: int = Field(..., description="JWT expiration in minutes")
 
     # --- Google OAuth ---
-    GOOGLE_CLIENT_ID: str = os.getenv("GOOGLE_CLIENT_ID")
-    GOOGLE_CLIENT_SECRET: str = os.getenv("GOOGLE_CLIENT_SECRET")
-    GOOGLE_REDIRECT_URI: str = os.getenv("GOOGLE_REDIRECT_URI")
+    GOOGLE_CLIENT_ID: str = Field(default="", description="Google OAuth client ID")
+    GOOGLE_CLIENT_SECRET: str = Field(default="", description="Google OAuth client secret")
+    GOOGLE_REDIRECT_URI: str = Field(default="", description="Google OAuth redirect URI")
     # URL del frontend a la que se redirige tras el login con Google
-    FRONTEND_URL: str = os.getenv("FRONTEND_URL")
+    FRONTEND_URL: str = Field(default="http://localhost:3000", description="Frontend URL for redirects")
 
     # --- CORS ---
-    CORS_ORIGINS: str = os.getenv("CORS_ORIGINS", "http://localhost:3000")
+    CORS_ORIGINS: str = "http://localhost:3000"
 
     # --- IA / LangChain ---
-    AI_PROVIDER: str = os.getenv("AI_PROVIDER")  # multi-provider: groq | openai | anthropic (a futuro)
-    GROQ_API_KEY: str = os.getenv("GROQ_API_KEY")
-    GROQ_MODEL: str = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
+    AI_PROVIDER: str = Field(default="groq", description="AI provider: groq | openai | anthropic")
+    GROQ_API_KEY: str = Field(default="", description="Groq API key")
+    GROQ_MODEL: str = "openai/gpt-oss-120b"
 
     # --- Rate limiting ---
-    MAX_MESSAGES_PER_DAY: int = os.getenv("MAX_MESSAGES_PER_DAY")  # cuenta REGISTERED
-    MAX_MESSAGES_PER_DAY_TRIAL: int = os.getenv("MAX_MESSAGES_PER_DAY_TRIAL")  # cuenta anonima (Fase 1)
-    MAX_ITERATIONS_PER_CONVERSATION: int = os.getenv("MAX_ITERATIONS_PER_CONVERSATION")  # pares prompt/respuesta por conversacion
+    MAX_MESSAGES_PER_DAY: int = Field(..., description="Daily message limit for registered users")
+    MAX_MESSAGES_PER_DAY_TRIAL: int = Field(..., description="Daily message limit for anonymous users")
+    MAX_ITERATIONS_PER_CONVERSATION: int = Field(..., description="Max prompt/response pairs per conversation")
 
     # --- Identidad anonima (hash de IP) ---
-    IP_HASH_SALT: str = os.getenv("IP_HASH_SALT")
+    IP_HASH_SALT: str = Field(..., description="Salt for IP hashing")
 
     # --- Prompt controller ---
     MAX_PROMPT_LENGTH: int = 2000

@@ -1,10 +1,13 @@
 import logging
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from sqlalchemy import text
 from starlette.middleware.sessions import SessionMiddleware
 
 from app.config import settings
+from app.database import engine
 from app.logging_middleware import RequestLoggingMiddleware
 from app.routers import auth_router, chat_router, conversation_router
 
@@ -13,15 +16,27 @@ logging.basicConfig(
     format="%(asctime)s  %(levelname)s  %(message)s",
     datefmt="%H:%M:%S",
 )
-# el middleware de requests ya loguea cada llamada; apagamos el access log de uvicorn
 logging.getLogger("uvicorn.access").disabled = True
-# el cliente HTTP interno (httpx) loguea cada llamada a Groq/OAuth en INFO; silencioso
 logging.getLogger("httpx").setLevel(logging.WARNING)
 
-app = FastAPI(title=settings.APP_NAME)
 
-# necesario para el flujo de OAuth (Authlib guarda el "state" en la sesion)
-# https_only=False en dev (http localhost/LAN), True en prod (https)
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    # Startup
+    yield
+    # Shutdown
+    await engine.dispose()
+
+
+app = FastAPI(
+    title=settings.APP_NAME,
+    docs_url="/docs" if settings.is_dev else None,
+    redoc_url="/redoc" if settings.is_dev else None,
+    openapi_url="/openapi.json" if settings.is_dev else None,
+    lifespan=lifespan,
+)
+
+# Session middleware para OAuth (Authlib)
 app.add_middleware(
     SessionMiddleware,
     secret_key=settings.JWT_SECRET,
@@ -36,25 +51,34 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# log estilo Nest para cada request (metodo, ruta, status, duracion, ip, user)
 app.add_middleware(RequestLoggingMiddleware)
 
-app.include_router(auth_router.router)
-app.include_router(conversation_router.router)
-app.include_router(chat_router.router)
+# Versionado /v1
+API_V1_PREFIX = "/v1"
+app.include_router(auth_router.router, prefix=API_V1_PREFIX)
+app.include_router(conversation_router.router, prefix=API_V1_PREFIX)
+app.include_router(chat_router.router, prefix=API_V1_PREFIX)
 
 
 @app.get("/")
 async def root():
-    return {
-        "app": settings.APP_NAME,
-        "message": "Backend de EnglishDevBot funcionando",
-        "health": "/health",
-        "docs": "/docs",
-        "redoc": "/redoc",
-    }
+    base = {"app": settings.APP_NAME, "message": "Backend de EnglishDevBot funcionando"}
+    if settings.is_dev:
+        base.update({"health": "/health", "docs": "/docs", "redoc": "/redoc"})
+    return base
 
 
 @app.get("/health")
 async def health():
-    return {"status": "ok", "ai_provider": settings.AI_PROVIDER}
+    # En prod solo status ok; en dev info adicional
+    db_ok = False
+    try:
+        async with engine.connect() as conn:
+            await conn.execute(text("SELECT 1"))
+        db_ok = True
+    except Exception:
+        pass
+
+    if settings.is_dev:
+        return {"status": "ok" if db_ok else "degraded", "database": "connected" if db_ok else "disconnected"}
+    return {"status": "ok" if db_ok else "degraded"}

@@ -20,7 +20,7 @@ _ACQUIRE_TIMEOUT_SECONDS = 7.0
 # Semaforo global — se crea una vez en el arranque del proceso.
 # NOTA: esto protege una sola instancia del backend.
 # Para multiples instancias habria que usar Redis (u otro store distribuido)
-# con un pattern类似 a redlock; lo dejamos documentado aqui.
+# con un pattern similar a redlock; lo dejamos documentado aqui.
 _semaphore: asyncio.Semaphore | None = None
 
 
