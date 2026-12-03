@@ -30,7 +30,7 @@ def _cookie_header(cookies: dict[str, str]) -> dict[str, str]:
 
 async def test_registro_crea_cuenta_registrada_con_cookie(client, session_factory):
     resp = await client.post(
-        "/auth/register",
+        "/v1/auth/register",
         json={"email": "dev@test.com", "password": "super-secret", "display_name": "Dev"},
     )
     assert resp.status_code == 200
@@ -51,18 +51,18 @@ async def test_registro_crea_cuenta_registrada_con_cookie(client, session_factor
     # el hash se puede verificar contra la contrasena original
     from app.auth.password import verify_password
 
-    assert verify_password("super-secret", user.password_hash)
+    assert await verify_password("super-secret", user.password_hash)
 
 
 async def test_registro_email_duplicado_409(client):
     resp = await client.post(
-        "/auth/register",
+        "/v1/auth/register",
         json={"email": "dup@test.com", "password": "super-secret"},
     )
     assert resp.status_code == 200
 
     resp2 = await client.post(
-        "/auth/register",
+        "/v1/auth/register",
         json={"email": "dup@test.com", "password": "otra-pass"},
     )
     assert resp2.status_code == 409
@@ -70,13 +70,13 @@ async def test_registro_email_duplicado_409(client):
 
 async def test_registro_upgradea_cuenta_anonima_del_dispositivo(client, session_factory):
     # primero sesion anonima
-    resp_anon = await client.post("/auth/anonymous")
+    resp_anon = await client.post("/v1/auth/anonymous")
     anon_id = resp_anon.json()["anonymous_id"]
     cookies = _cookies_from(resp_anon)
 
     # registrarse con la misma cookie del dispositivo
     resp = await client.post(
-        "/auth/register",
+        "/v1/auth/register",
         json={"email": "upgrade@test.com", "password": "super-secret"},
         headers=_cookie_header(cookies),
     )
@@ -94,12 +94,12 @@ async def test_registro_upgradea_cuenta_anonima_del_dispositivo(client, session_
 
 async def test_login_valida_credenciales_y_entrega_cookie(client):
     await client.post(
-        "/auth/register",
+        "/v1/auth/register",
         json={"email": "login@test.com", "password": "super-secret"},
     )
 
     resp = await client.post(
-        "/auth/login",
+        "/v1/auth/login",
         json={"email": "login@test.com", "password": "super-secret"},
     )
     assert resp.status_code == 200
@@ -113,7 +113,7 @@ async def test_login_valida_credenciales_y_entrega_cookie(client):
 
     # el /me con esa cookie devuelve el usuario registrado
     cookies = _cookies_from(resp)
-    me = await client.get("/auth/me", headers=_cookie_header(cookies))
+    me = await client.get("/v1/auth/me", headers=_cookie_header(cookies))
     assert me.status_code == 200
     assert me.json()["email"] == "login@test.com"
     assert me.json()["is_registered"] is True
@@ -121,12 +121,12 @@ async def test_login_valida_credenciales_y_entrega_cookie(client):
 
 async def test_login_contrasena_incorrecta_401(client):
     await client.post(
-        "/auth/register",
+        "/v1/auth/register",
         json={"email": "wrong@test.com", "password": "super-secret"},
     )
 
     resp = await client.post(
-        "/auth/login",
+        "/v1/auth/login",
         json={"email": "wrong@test.com", "password": "incorrecta"},
     )
     assert resp.status_code == 401
@@ -135,7 +135,7 @@ async def test_login_contrasena_incorrecta_401(client):
 
 async def test_login_email_inexistente_401(client):
     resp = await client.post(
-        "/auth/login",
+        "/v1/auth/login",
         json={"email": "no-existe@test.com", "password": "cualquiera"},
     )
     assert resp.status_code == 401
@@ -143,7 +143,7 @@ async def test_login_email_inexistente_401(client):
 
 async def test_registro_contrasena_corta_422(client):
     resp = await client.post(
-        "/auth/register",
+        "/v1/auth/register",
         json={"email": "corto@test.com", "password": "123"}
     )
     assert resp.status_code == 422

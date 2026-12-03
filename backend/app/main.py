@@ -65,10 +65,10 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-# Session middleware para OAuth (Authlib)
+# Session middleware para OAuth (Authlib) - usa SESSION_SECRET separado del JWT
 app.add_middleware(
     SessionMiddleware,
-    secret_key=settings.JWT_SECRET,
+    secret_key=settings.SESSION_SECRET,
     https_only=settings.cookie_secure_default,
 )
 

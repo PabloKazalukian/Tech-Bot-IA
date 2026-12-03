@@ -4,9 +4,19 @@ from collections.abc import AsyncIterator
 
 from langchain_core.messages import BaseMessage
 
-from app.ai.base_provider import BaseAIProvider
+from app.ai.base_provider import AIResponse, BaseAIProvider
 
 logger = logging.getLogger(__name__)
+
+
+def _extract_content(result) -> str:
+    """Extrae el contenido de string de un resultado de proveedor.
+
+    Acepta tanto AIResponse (nuevo contrato) como string (compatibilidad).
+    """
+    if isinstance(result, AIResponse):
+        return result.content
+    return str(result)
 
 # Tiempo de cooldown (en segundos) antes de reintentar un proveedor que fallo.
 _COOLDOWN_SECONDS = 60.0
@@ -69,7 +79,7 @@ class FallbackProvider(BaseAIProvider):
             try:
                 result = await state.provider.agenerate(messages)
                 state.mark_healthy()
-                return result
+                return _extract_content(result)
             except Exception as exc:
                 last_exc = exc
                 state.mark_failed()
@@ -85,7 +95,7 @@ class FallbackProvider(BaseAIProvider):
             try:
                 result = await first.provider.agenerate(messages)
                 first.mark_healthy()
-                return result
+                return _extract_content(result)
             except Exception as exc:
                 last_exc = exc
                 first.mark_failed()

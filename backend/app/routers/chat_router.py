@@ -48,9 +48,14 @@ async def send_message_stream(
     chat_service: ChatService = Depends(get_chat_service),
 ):
     """Variante streaming (SSE). Eventos: meta → token* → done / error."""
+    # Validar ownership y rate limits antes de abrir el StreamingResponse (404 / 429)
+    conversation, user = await chat_service.lock_conversation_and_user(
+        conversation_id, current_user
+    )
+
     async def event_source():
         async for event in chat_service.send_message_stream(
-            conversation_id, payload, current_user
+            conversation_id, payload, current_user, conversation=conversation, user=user
         ):
             yield _sse(event)
 

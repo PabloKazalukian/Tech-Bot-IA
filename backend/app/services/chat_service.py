@@ -26,7 +26,7 @@ class ChatService:
     def __init__(self, db: AsyncSession):
         self.db = db
 
-    async def _lock_conversation_and_user(
+    async def lock_conversation_and_user(
         self, conversation_id: uuid.UUID, current_user: User
     ) -> tuple[Conversation, User]:
         """Row lock sobre conversation y user para evitar carrera en rate limit."""
@@ -80,14 +80,18 @@ class ChatService:
         conversation.iterations_used += 1
         user.messages_sent_today += 1
 
-        objects_to_persist = [user_message, assistant_message, conversation, user]
+        # Primero persistir los mensajes para asegurar que tengan IDs generados
+        self.db.add_all([user_message, assistant_message, conversation, user])
+        await self.db.flush()  # Flush para generar IDs de los mensajes
+        
+        objects_to_persist = [conversation, user]
         
         # Persistir usage si hay respuesta de IA con tokens
         if ai_response:
             usage = MessageUsage(
                 user_id=user.id,
                 conversation_id=conversation.id,
-                message_id=assistant_message.id,
+                message_id=assistant_message.id,  # Ahora garantizado que existe tras flush
                 provider=ai_response.provider if hasattr(ai_response, 'provider') else "groq",
                 model=ai_response.model if hasattr(ai_response, 'model') else "unknown",
                 input_tokens=ai_response.input_tokens,
@@ -111,7 +115,7 @@ class ChatService:
         self, conversation_id: uuid.UUID, payload: MessageIn, current_user: User
     ) -> tuple[Message, Message, int, int]:
         """Procesa mensaje completo (no streaming). Devuelve (user_msg, assistant_msg, iterations_used, iterations_remaining)."""
-        conversation, user = await self._lock_conversation_and_user(
+        conversation, user = await self.lock_conversation_and_user(
             conversation_id, current_user
         )
 
@@ -165,16 +169,23 @@ class ChatService:
     # Flujo Streaming (SSE)
     # ------------------------------------------------------------------ #
     async def send_message_stream(
-        self, conversation_id: uuid.UUID, payload: MessageIn, current_user: User
+        self,
+        conversation_id: uuid.UUID,
+        payload: MessageIn,
+        current_user: User,
+        *,
+        conversation: Conversation | None = None,
+        user: User | None = None,
     ):
         """Generador de eventos SSE para streaming.
         
         Yields:
             dict: eventos tipo meta, token, done, error
         """
-        conversation, user = await self._lock_conversation_and_user(
-            conversation_id, current_user
-        )
+        if conversation is None or user is None:
+            conversation, user = await self.lock_conversation_and_user(
+                conversation_id, current_user
+            )
 
         user_message_id = uuid.uuid4()
         assistant_message_id = uuid.uuid4()
@@ -237,15 +248,6 @@ class ChatService:
         )
 
         # 6. Evento done final
-        yield {
-            "type": "done",
-            "user_message": MessageOut.model_validate(user_message).model_dump(mode="json"),
-            "assistant_message": MessageOut.model_validate(assistant_message).model_dump(mode="json"),
-            "iterations_used": iterations_used,
-            "iterations_remaining": iterations_remaining,
-        }
-
-        # 5. Evento done final
         yield {
             "type": "done",
             "user_message": MessageOut.model_validate(user_message).model_dump(mode="json"),

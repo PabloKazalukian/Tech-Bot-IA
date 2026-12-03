@@ -3,19 +3,22 @@
 from sqlalchemy import select
 
 from app.models.message import Message
+from app.models.user import User
+from app.models.conversation import Conversation
 from conftest import FakeProvider
 
 
 async def _send_json(client, headers, conv_id: str, content: str = "hello"):
     return await client.post(
-        f"/conversations/{conv_id}/messages",
+        f"/v1/conversations/{conv_id}/messages",
         json={"content": content},
         headers=headers,
     )
 
 
-async def _message_count(db) -> int:
-    return len((await db.execute(select(Message))).scalars().all())
+async def _message_count(session_factory) -> int:
+    async with session_factory() as s:
+        return len((await s.execute(select(Message))).scalars().all())
 
 
 async def test_b1_primer_mensaje_pasa_y_persiste(
@@ -31,54 +34,55 @@ async def test_b1_primer_mensaje_pasa_y_persiste(
     assert body["iterations_used"] == 1
     assert body["iterations_remaining"] == 1
 
-    rows = (await db.execute(select(Message).order_by(Message.role))).scalars().all()
-    assert [m.role.value for m in rows] == ["user", "assistant"]
-    assert await _message_count(db) == 2
-
-    from app.models.user import User
-
+    # usar session_factory para queries post-request
     async with session_factory() as s:
+        rows = (await s.execute(select(Message).order_by(Message.role))).scalars().all()
+        assert [m.role.value for m in rows] == ["user", "assistant"]
+        assert await _message_count(session_factory) == 2
+
         u = (await s.execute(select(User).where(User.id == user.id))).scalar_one()
         assert u.messages_sent_today == 1
 
 
-async def test_b2_quinto_mensaje_diario_429(client, auth_headers, conversation, db, user):
-    from app.models.user import User
-
-    u = (await db.execute(select(User).where(User.id == user.id))).scalar_one()
-    u.messages_sent_today = 4
-    await db.commit()
+async def test_b2_quinto_mensaje_diario_429(client, auth_headers, conversation, db, user, session_factory):
+    # Setup con session_factory para evitar problemas de loop asyncio
+    async with session_factory() as s:
+        u = (await s.execute(select(User).where(User.id == user.id))).scalar_one()
+        u.messages_sent_today = 4
+        await s.commit()
 
     resp = await _send_json(client, auth_headers, str(conversation.id))
     assert resp.status_code == 429
     assert "Volve a intentar manana" in resp.json()["detail"]
-    assert await _message_count(db) == 0
+    # Verificar con session_factory que no se persistieron mensajes
+    assert await _message_count(session_factory) == 0
 
 
-async def test_b3_stream_con_quota_agotada_429(client, auth_headers, conversation, db, user):
-    from app.models.user import User
-
-    u = (await db.execute(select(User).where(User.id == user.id))).scalar_one()
-    u.messages_sent_today = 4
-    await db.commit()
+async def test_b3_stream_con_quota_agotada_429(client, auth_headers, conversation, db, user, session_factory):
+    # Setup con session_factory para evitar problemas de loop asyncio
+    async with session_factory() as s:
+        u = (await s.execute(select(User).where(User.id == user.id))).scalar_one()
+        u.messages_sent_today = 4
+        await s.commit()
 
     resp = await client.post(
-        f"/conversations/{conversation.id}/messages/stream",
+        f"/v1/conversations/{conversation.id}/messages/stream",
         json={"content": "hello"},
         headers=auth_headers,
     )
     assert resp.status_code == 429
-    assert await _message_count(db) == 0
+    # Verificar con session_factory que no se persistieron mensajes
+    assert await _message_count(session_factory) == 0
 
 
-async def test_b4_conversacion_sin_turnos_429(client, auth_headers, conversation, db):
-    from app.models.conversation import Conversation
-
-    c = (
-        await db.execute(select(Conversation).where(Conversation.id == conversation.id))
-    ).scalar_one()
-    c.iterations_used = 2
-    await db.commit()
+async def test_b4_conversacion_sin_turnos_429(client, auth_headers, conversation, db, session_factory):
+    # Setup con session_factory para evitar problemas de loop asyncio
+    async with session_factory() as s:
+        c = (
+            await s.execute(select(Conversation).where(Conversation.id == conversation.id))
+        ).scalar_one()
+        c.iterations_used = 2
+        await s.commit()
 
     resp = await _send_json(client, auth_headers, str(conversation.id))
     assert resp.status_code == 429

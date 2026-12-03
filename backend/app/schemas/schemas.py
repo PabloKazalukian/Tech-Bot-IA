@@ -2,7 +2,7 @@ import uuid
 from datetime import datetime
 from typing import Generic, TypeVar
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, EmailStr, Field
 
 from app.models.conversation import ConversationTopic
 from app.models.message import MessageRole
@@ -25,13 +25,13 @@ class AnonymousSessionResponse(BaseModel):
 
 
 class RegisterRequest(BaseModel):
-    email: str = Field(..., min_length=3, max_length=320)
+    email: EmailStr = Field(..., max_length=320)
     password: str = Field(..., min_length=8, max_length=128)
     display_name: str | None = Field(None, min_length=1, max_length=100)
 
 
 class LoginRequest(BaseModel):
-    email: str = Field(..., min_length=3, max_length=320)
+    email: EmailStr = Field(..., max_length=320)
     password: str = Field(..., min_length=1, max_length=128)
 
 

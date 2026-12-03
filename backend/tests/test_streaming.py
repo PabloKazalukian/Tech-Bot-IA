@@ -23,8 +23,9 @@ async def _read_sse(resp) -> list[dict]:
     return events
 
 
-async def _rows(db):
-    return (await db.execute(select(Message).order_by(Message.id))).scalars().all()
+async def _rows(session_factory):
+    async with session_factory() as s:
+        return (await s.execute(select(Message).order_by(Message.id))).scalars().all()
 
 
 async def test_b5_stream_feliz_persiste_e_incrementa(
@@ -32,7 +33,7 @@ async def test_b5_stream_feliz_persiste_e_incrementa(
 ):
     fake_provider(FakeProvider(chunks=["A", "B", "C"]))
     resp = await client.post(
-        f"/conversations/{conversation.id}/messages/stream",
+        f"/v1/conversations/{conversation.id}/messages/stream",
         json={"content": "hello stream"},
         headers=auth_headers,
     )
@@ -44,7 +45,7 @@ async def test_b5_stream_feliz_persiste_e_incrementa(
     assert types[0] == "meta"
     assert types[-1] == "done"
     assert "token" in types
-    assert all(e["type"] == "token" for e in events[1:-1])
+    assert all(e["type"] == "token" for e in events[1:-1]), f"Unexpected event types: {types}"
     assert "".join(e["content"] for e in events if e["type"] == "token") == "ABC"
 
     done = events[-1]
@@ -53,10 +54,9 @@ async def test_b5_stream_feliz_persiste_e_incrementa(
     assert done["iterations_used"] == 1
     assert done["iterations_remaining"] == 1
 
-    rows = await _rows(db)
+    rows = await _rows(session_factory)
     assert len(rows) == 2
     assert {m.role.value for m in rows} == {"user", "assistant"}
-    # el User del fixture db quedo en el identity map: leer con sesion nueva
     async with session_factory() as s:
         u = (await s.execute(select(User).where(User.id == user.id))).scalar_one()
         assert u.messages_sent_today == 1
@@ -67,7 +67,7 @@ async def test_b6_provider_falla_rollback_sin_cobrar(
 ):
     fake_provider(FakeProvider(fail=True))
     resp = await client.post(
-        f"/conversations/{conversation.id}/messages/stream",
+        f"/v1/conversations/{conversation.id}/messages/stream",
         json={"content": "esto fallara"},
         headers=auth_headers,
     )
@@ -76,7 +76,7 @@ async def test_b6_provider_falla_rollback_sin_cobrar(
     assert events[-1]["type"] == "error"
     assert "error" in {e["type"] for e in events}
     # ni siquiera llegó el doble into: no hubo done ni mensajes persistidos
-    assert await _rows(db) == []
+    assert await _rows(session_factory) == []
     async with session_factory() as s:
         u = (await s.execute(select(User).where(User.id == user.id))).scalar_one()
         assert u.messages_sent_today == 0
@@ -89,27 +89,28 @@ async def test_b7_stream_vacio_502_rollback(
 ):
     fake_provider(FakeProvider(chunks=["", "   "]))
     resp = await client.post(
-        f"/conversations/{conversation.id}/messages/stream",
+        f"/v1/conversations/{conversation.id}/messages/stream",
         json={"content": "respuesta vacia"},
         headers=auth_headers,
     )
     assert resp.status_code == 200
     events = await _read_sse(resp)
     assert events[-1]["type"] == "error"
-    assert await _rows(db) == []
+    assert await _rows(session_factory) == []
     async with session_factory() as s:
         u = (await s.execute(select(User).where(User.id == user.id))).scalar_one()
         assert u.messages_sent_today == 0
 
 
 async def test_b8_unidad_sse_y_verificacion():
-    from app.routers.chat_router import _sse, _verify_stream_response
+    from app.routers.chat_router import _sse
+    from app.services.chat_service import ChatService
 
     assert _sse({"type": "token", "content": "x"}) == (
         'data: {"type": "token", "content": "x"}\n\n'
     )
-    assert _verify_stream_response("   ok text  ") == "ok text"
+    assert ChatService._verify_ai_response("   ok text  ") == "ok text"
     with pytest.raises(HTTPException):
-        _verify_stream_response("")
+        ChatService._verify_ai_response("")
     with pytest.raises(HTTPException):
-        _verify_stream_response("   \n  ")
+        ChatService._verify_ai_response("   \n  ")

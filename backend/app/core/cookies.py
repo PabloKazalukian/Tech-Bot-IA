@@ -1,9 +1,12 @@
-"""Helpers para decidir la Secure flag de las cookies y el origen del frontend.
+"""Helpers para decidir la Secure/SameSite flag de las cookies y el origen del frontend.
 
-El flag `Secure` de cada cookie debe coincidir con el esquema que la va a
-consumir: https => True (produccion), http => False (dev localhost/LAN).
-El origen del request (header Origin/Referer) dice con que esquema se abrio
-el frontend; si no viene, usamos el default del entorno (dev = http = False).
+En PRODUCCIÓN:
+- Secure: SIEMPRE True (HTTPS obligatorio)
+- SameSite: "none" si cross-site (dominio API ≠ dominio Frontend), "lax" si same-site
+
+En DESARROLLO:
+- Secure: según esquema del origen (https=True, http=False)
+- SameSite: "lax" (compatibilidad localhost/LAN)
 """
 
 from urllib.parse import urlparse
@@ -13,13 +16,70 @@ from starlette.requests import Request
 from app.config import settings
 
 
-def cookie_secure_for_origin(origin: str | None) -> bool:
-    """Secure flag segun el esquema del frontend que origina el request.
+def get_cookie_settings(request: Request) -> dict:
+    """Configuración completa de cookies según entorno y origen.
 
-    - `https://...` => True (la cookie va cifrada en prod)
-    - `http://...` => False (dev localhost / LAN)
-    - sin origin => default del entorno (`cookie_secure_default`)
+    Retorna dict con: httponly, secure, samesite, path
     """
+    is_prod = not settings.is_dev
+    origin = get_request_origin(request)
+
+    # Secure: en prod siempre True, en dev según origen
+    if is_prod:
+        secure = True
+    else:
+        if origin:
+            try:
+                parsed = urlparse(origin)
+                if parsed.scheme == "https":
+                    secure = True
+                elif parsed.scheme == "http":
+                    secure = False
+                else:
+                    secure = False
+            except ValueError:
+                secure = False
+        else:
+            secure = False
+
+    # SameSite: en prod cross-site -> "none", sino "lax"
+    if is_prod and _is_cross_site(request):
+        samesite = "none"
+    else:
+        samesite = "lax"
+
+    return {
+        "httponly": True,
+        "secure": secure,
+        "samesite": samesite,
+        "path": "/",
+    }
+
+
+def _is_cross_site(request: Request) -> bool:
+    """Determina si el request es cross-site (dominio distinto API vs Frontend)."""
+    api_host = request.url.netloc
+    origin = get_request_origin(request)
+    if not origin:
+        return False
+    try:
+        frontend_host = urlparse(origin).netloc
+        return api_host != frontend_host
+    except ValueError:
+        return False
+
+
+# Alias para compatibilidad con código existente
+def cookie_secure_for_origin(origin: str | None) -> bool:
+    """DEPRECATED: Usar get_cookie_settings(request) en su lugar.
+
+    Mantiene compatibilidad: en prod True, en dev según origen.
+    """
+    # EN PRODUCCIÓN: siempre secure, sin excepciones
+    if not settings.is_dev:
+        return True
+
+    # En desarrollo: respetar esquema del origen para compatibilidad local
     if origin:
         try:
             parsed = urlparse(origin)

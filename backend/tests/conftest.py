@@ -2,14 +2,29 @@
 FastAPI real con las dependencias apuntando al engine de test, y un FakeProvider
 para correr sin red a Groq."""
 
+import os
 import uuid
 from collections.abc import AsyncIterator
 
+import pytest
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
 from langchain_core.messages import BaseMessage
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from testcontainers.postgres import PostgresContainer
+
+# Configurar variables de entorno ANTES de importar la app
+os.environ.setdefault("ENV", "development")
+os.environ.setdefault("JWT_SECRET", "test-jwt-secret-for-testing-only-1234567890123456")
+os.environ.setdefault("JWT_REFRESH_SECRET", "test-refresh-secret-for-testing-only-1234567890123456")
+os.environ.setdefault("SESSION_SECRET", "test-session-secret-for-testing-only-1234567890123456")
+os.environ.setdefault("IP_HASH_SALT", "test-salt-for-testing-only-1234567890123456")
+os.environ.setdefault("DATABASE_URL", "postgresql+asyncpg://test:test@localhost/test")
+os.environ.setdefault("MAX_MESSAGES_PER_DAY", "4")
+os.environ.setdefault("MAX_MESSAGES_PER_DAY_TRIAL", "2")
+os.environ.setdefault("MAX_ITERATIONS_PER_CONVERSATION", "2")
+os.environ.setdefault("JWT_ACCESS_EXPIRE_MINUTES", "15")
+os.environ.setdefault("JWT_REFRESH_EXPIRE_DAYS", "7")
 
 from app.ai.base_provider import AIResponse, BaseAIProvider
 from app.auth.dependencies import get_current_user
@@ -27,7 +42,11 @@ settings.ENV = "development"
 
 
 class FakeProvider(BaseAIProvider):
-    """Stub del proveedor: chunks deterministas o fallos controlados."""
+    """Stub del proveedor: chunks deterministas o fallos controlados.
+
+    Detecta llamadas al guardrail (system prompt contiene "content moderator")
+    y devuelve "PERMITIR" por defecto para no bloquear tests legítimos.
+    """
 
     def __init__(
         self,
@@ -41,10 +60,24 @@ class FakeProvider(BaseAIProvider):
         self._input_tokens = input_tokens
         self._output_tokens = output_tokens
 
+    def _is_guardrail_call(self, messages: list[BaseMessage]) -> bool:
+        """Detecta si la llamada es para el guardrail (clasificador)."""
+        for msg in messages:
+            if hasattr(msg, 'content') and isinstance(msg.content, str):
+                if "content moderator" in msg.content.lower() or "clasificador" in msg.content.lower():
+                    return True
+        return False
+
     async def agenerate(self, messages: list[BaseMessage]) -> AIResponse:
         if self._fail:
             raise RuntimeError("fake provider fallo")
-        content = "".join(self._chunks)
+        
+        # Si es llamada al guardrail, devolver PERMITIR por defecto
+        if self._is_guardrail_call(messages):
+            content = "PERMITIR"
+        else:
+            content = "".join(self._chunks)
+            
         return AIResponse(
             content=content,
             input_tokens=self._input_tokens,
@@ -81,7 +114,9 @@ async def engine(postgres_dsn):
     try:
         yield engine
     finally:
+        from sqlalchemy import text
         async with engine.begin() as conn:
+            await conn.execute(text("SET LOCAL lock_timeout = '2s'"))
             await conn.run_sync(Base.metadata.drop_all)
         await engine.dispose()
 
@@ -105,18 +140,18 @@ async def _configure_app(session_factory):
 
     async def _get_db():
         session = session_factory()
-        try:
-            async with session:
-                leaked.append(session)
-                yield session
-        finally:
-            leaked.append(session)
+        leaked.append(session)
+        async with session:
+            yield session
 
     app.dependency_overrides[get_db] = _get_db
     yield
     app.dependency_overrides.clear()
     for session in leaked:
-        await session.close()
+        try:
+            await session.close()
+        except Exception:
+            pass
 
 
 @pytest_asyncio.fixture(scope="function", autouse=True)
@@ -125,6 +160,7 @@ async def _clean_tables(engine):
     from sqlalchemy import text
 
     async with engine.begin() as conn:
+        await conn.execute(text("SET LOCAL lock_timeout = '2s'"))
         await conn.execute(
             text("TRUNCATE users, conversations, messages RESTART IDENTITY CASCADE")
         )
@@ -183,16 +219,36 @@ async def client():
         await client.aclose()
 
 
+@pytest_asyncio.fixture(scope="function", autouse=True)
+async def _reset_rate_limiter():
+    """Resetea el rate limiter de auth entre tests para aislamiento."""
+    from app.core.auth_rate_limiter import auth_rate_limiter
+    auth_rate_limiter.reset()
+    yield
+    auth_rate_limiter.reset()
+
+
 @pytest_asyncio.fixture(scope="function")
 def fake_provider(monkeypatch):
     """Inyecta una FakeProvider en los modulos que llaman get_ai_provider."""
 
     def use(provider: FakeProvider) -> FakeProvider:
+        import app.ai.provider_factory as pf
         import app.core.prompt_controller as pc
-        import app.routers.chat_router as cr
+        import app.services.chat_service as cs
 
-        monkeypatch.setattr(cr, "get_ai_provider", lambda: provider)
+        monkeypatch.setattr(pf, "get_ai_provider", lambda: provider)
         monkeypatch.setattr(pc, "get_ai_provider", lambda: provider)
+        monkeypatch.setattr(cs, "get_ai_provider", lambda: provider)
         return provider
 
     return use
+
+
+@pytest.hookimpl(trylast=True)
+def pytest_collection_modifyitems(items):
+    """En pytest-asyncio 0.25.x, fuerza loop_scope='session' en todos los tests async."""
+    for item in items:
+        marker = item.get_closest_marker("asyncio")
+        if marker is not None and "loop_scope" not in marker.kwargs:
+            item.add_marker(pytest.mark.asyncio(loop_scope="session"), append=False)

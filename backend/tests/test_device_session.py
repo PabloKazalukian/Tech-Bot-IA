@@ -35,7 +35,7 @@ def _cookie_header(cookies: dict[str, str]) -> dict[str, str]:
 
 
 async def test_anonimo_setea_cookies_http_only_y_no_expone_token(client):
-    resp = await client.post("/auth/anonymous")
+    resp = await client.post("/v1/auth/anonymous")
     assert resp.status_code == 200
     body = resp.json()
     assert "anonymous_id" in body
@@ -55,23 +55,23 @@ async def test_anonimo_setea_cookies_http_only_y_no_expone_token(client):
 
 
 async def test_misma_cookie_de_dispositivo_reusa_la_misma_cuenta(client):
-    resp1 = await client.post("/auth/anonymous")
+    resp1 = await client.post("/v1/auth/anonymous")
     anon1 = resp1.json()["anonymous_id"]
     cookies = _cookies_from(resp1)
     assert "device_id" in cookies
 
     # "reabrir el browser": mismo device_id, sin token del body -> misma cuenta
-    resp2 = await client.post("/auth/anonymous", headers=_cookie_header(cookies))
+    resp2 = await client.post("/v1/auth/anonymous", headers=_cookie_header(cookies))
     assert resp2.status_code == 200
     assert resp2.json()["anonymous_id"] == anon1
 
 
 async def test_logout_genera_cuenta_anonima_nueva_y_no_revive_la_previa(client, session_factory):
-    resp1 = await client.post("/auth/anonymous")
+    resp1 = await client.post("/v1/auth/anonymous")
     anon_before = resp1.json()["anonymous_id"]
     cookies = _cookies_from(resp1)
 
-    resp_logout = await client.post("/auth/logout", headers=_cookie_header(cookies))
+    resp_logout = await client.post("/v1/auth/logout", headers=_cookie_header(cookies))
     assert resp_logout.status_code == 200
     anon_after = resp_logout.json()["anonymous_id"]
     assert anon_after != anon_before
@@ -80,7 +80,7 @@ async def test_logout_genera_cuenta_anonima_nueva_y_no_revive_la_previa(client, 
     assert logout_cookies.get("device_id") == cookies.get("device_id")
 
     # decision de diseno: NO se revive la cuenta previa al login
-    resp3 = await client.post("/auth/anonymous", headers=_cookie_header(logout_cookies))
+    resp3 = await client.post("/v1/auth/anonymous", headers=_cookie_header(logout_cookies))
     assert resp3.json()["anonymous_id"] == anon_after
 
     # ambas cuentas existen en la base; la vieja quedo huerfana (no borrada)
@@ -90,10 +90,10 @@ async def test_logout_genera_cuenta_anonima_nueva_y_no_revive_la_previa(client, 
 
 
 async def test_me_funciona_con_cookie_de_sesion(client):
-    resp = await client.post("/auth/anonymous")
+    resp = await client.post("/v1/auth/anonymous")
     cookies = _cookies_from(resp)
 
-    resp_me = await client.get("/auth/me", headers=_cookie_header(cookies))
+    resp_me = await client.get("/v1/auth/me", headers=_cookie_header(cookies))
     assert resp_me.status_code == 200
     assert resp_me.json()["anonymous_id"] == resp.json()["anonymous_id"]
     assert resp_me.json()["is_registered"] is False
@@ -114,7 +114,7 @@ async def test_limite_trial_mas_bajo_que_registered(
     await db.commit()
 
     resp = await client.post(
-        f"/conversations/{conversation.id}/messages",
+        f"/v1/conversations/{conversation.id}/messages",
         json={"content": "hola"},
         headers=headers,
     )
@@ -124,7 +124,7 @@ async def test_limite_trial_mas_bajo_que_registered(
     u.is_registered = True
     await db.commit()
     resp = await client.post(
-        f"/conversations/{conversation.id}/messages",
+        f"/v1/conversations/{conversation.id}/messages",
         json={"content": "hola"},
         headers=headers,
     )

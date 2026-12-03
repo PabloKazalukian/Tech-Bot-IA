@@ -51,7 +51,7 @@ async def test_is_allowed_frontend_origin_rechaza_origenes_ajenos():
 
 async def test_anonymous_desde_http_no_setea_secure(client):
     resp = await client.post(
-        "/auth/anonymous", headers={"origin": "http://192.168.1.36:3000"}
+        "/v1/auth/anonymous", headers={"origin": "http://192.168.1.36:3000"}
     )
     assert resp.status_code == 200
     joined = "\n".join(resp.headers.get_list("set-cookie")).lower()
@@ -61,7 +61,7 @@ async def test_anonymous_desde_http_no_setea_secure(client):
 
 async def test_anonymous_desde_https_setea_secure(client):
     resp = await client.post(
-        "/auth/anonymous", headers={"origin": "https://app.example.com"}
+        "/v1/auth/anonymous", headers={"origin": "https://app.example.com"}
     )
     assert resp.status_code == 200
     joined = "\n".join(resp.headers.get_list("set-cookie")).lower()

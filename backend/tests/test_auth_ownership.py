@@ -6,11 +6,11 @@ from app.models.conversation import Conversation
 
 
 async def test_b9_sin_token_401_y_token_invalido_401(client):
-    resp = await client.get("/conversations")
+    resp = await client.get("/v1/conversations")
     assert resp.status_code == 401
 
     bad = {"Authorization": "Bearer token.invalido"}
-    resp = await client.get("/conversations", headers=bad)
+    resp = await client.get("/v1/conversations", headers=bad)
     assert resp.status_code == 401
 
 
@@ -28,26 +28,28 @@ async def test_b10_conversacion_ajena_404(client, db, user, auth_headers, fake_p
 
     hid = str(conv_ajena.id)
 
-    resp = await client.get(f"/conversations/{hid}/messages", headers=auth_headers)
+    resp = await client.get(f"/v1/conversations/{hid}/messages", headers=auth_headers)
     assert resp.status_code == 404
 
     resp = await client.patch(
-        f"/conversations/{hid}", json={"title": "nope"}, headers=auth_headers
+        f"/v1/conversations/{hid}", json={"title": "nope"}, headers=auth_headers
     )
     assert resp.status_code == 404
 
-    resp = await client.delete(f"/conversations/{hid}", headers=auth_headers)
+    resp = await client.delete(f"/v1/conversations/{hid}", headers=auth_headers)
     assert resp.status_code == 404
 
     # el dueño puede verla y NO debe aparecer en la lista del usuario A
-    resp = await client.get("/conversations", headers=auth_headers)
+    resp = await client.get("/v1/conversations", headers=auth_headers)
     assert resp.status_code == 200
-    assert all(c["id"] != hid for c in resp.json())
+    data = resp.json()
+    assert all(c["id"] != hid for c in data["items"])
 
     # sobrevive intacta para su dueño
     from app.auth.jwt_handler import create_access_token
 
     headers_otro = {"Authorization": f"Bearer {create_access_token(otro.id)}"}
-    resp = await client.get("/conversations", headers=headers_otro)
+    resp = await client.get("/v1/conversations", headers=headers_otro)
     assert resp.status_code == 200
-    assert any(c["id"] == hid for c in resp.json())
+    data = resp.json()
+    assert any(c["id"] == hid for c in data["items"])

@@ -44,7 +44,7 @@ async def _request(
 
 async def test_auth_flujo_completo_registro_sesion_login(client, session_factory):
     # --- 1. Primer contacto: sesion anonima con cookies httpOnly ---
-    resp = await _request(client, "POST", "/auth/anonymous")
+    resp = await _request(client, "POST", "/v1/auth/anonymous")
     assert resp.status_code == 200
     anon_id = resp.json()["anonymous_id"]
     anon_cookies = _cookies_from(resp)
@@ -52,13 +52,13 @@ async def test_auth_flujo_completo_registro_sesion_login(client, session_factory
     assert "access_token" in anon_cookies
 
     # /me sin cookie -> sin sesion
-    assert (await _request(client, "GET", "/auth/me")).status_code == 401
+    assert (await _request(client, "GET", "/v1/auth/me")).status_code == 401
 
     # --- 2. Registro: upgradea la cuenta anonima del dispositivo ---
     resp = await _request(
         client,
         "POST",
-        "/auth/register",
+        "/v1/auth/register",
         json={
             "email": "e2e@test.com",
             "password": "super-secret",
@@ -78,14 +78,14 @@ async def test_auth_flujo_completo_registro_sesion_login(client, session_factory
     assert reg_cookies["device_id"] == anon_cookies["device_id"]
 
     # --- 3. /me con la cookie de sesion del registro -> usuario registrado ---
-    me = await _request(client, "GET", "/auth/me", cookies=reg_cookies)
+    me = await _request(client, "GET", "/v1/auth/me", cookies=reg_cookies)
     assert me.status_code == 200
     assert me.json()["email"] == "e2e@test.com"
     assert me.json()["is_registered"] is True
     assert me.json()["daily_message_limit"] > 0
 
     # --- 4. Logout: genera una cuenta anonima NUEVA (no revive la previa) ---
-    resp = await _request(client, "POST", "/auth/logout", cookies=reg_cookies)
+    resp = await _request(client, "POST", "/v1/auth/logout", cookies=reg_cookies)
     assert resp.status_code == 200
     logout_cookies = _cookies_from(resp)
     assert str(resp.json()["anonymous_id"]) != str(anon_id)
@@ -95,7 +95,7 @@ async def test_auth_flujo_completo_registro_sesion_login(client, session_factory
     resp = await _request(
         client,
         "POST",
-        "/auth/login",
+        "/v1/auth/login",
         json={"email": "e2e@test.com", "password": "super-secret"},
         cookies=logout_cookies,
     )
@@ -109,7 +109,7 @@ async def test_auth_flujo_completo_registro_sesion_login(client, session_factory
     login_cookies = _cookies_from(resp)
     assert login_cookies["device_id"] == logout_cookies["device_id"]
 
-    me = await _request(client, "GET", "/auth/me", cookies=login_cookies)
+    me = await _request(client, "GET", "/v1/auth/me", cookies=login_cookies)
     assert me.status_code == 200
     assert me.json()["email"] == "e2e@test.com"
 
@@ -129,13 +129,13 @@ async def test_auth_login_credenciales_incorrectas_401(client, session_factory):
     await _request(
         client,
         "POST",
-        "/auth/register",
+        "/v1/auth/register",
         json={"email": "mal@test.com", "password": "super-secret"},
     )
     resp = await _request(
         client,
         "POST",
-        "/auth/login",
+        "/v1/auth/login",
         json={"email": "mal@test.com", "password": "incorrecta"},
     )
     assert resp.status_code == 401
@@ -148,13 +148,13 @@ async def test_auth_registro_email_duplicado_409(client):
     await _request(
         client,
         "POST",
-        "/auth/register",
+        "/v1/auth/register",
         json={"email": "dup2@test.com", "password": "super-secret"},
     )
     resp = await _request(
         client,
         "POST",
-        "/auth/register",
+        "/v1/auth/register",
         json={"email": "dup2@test.com", "password": "otra-secret"},
     )
     assert resp.status_code == 409
