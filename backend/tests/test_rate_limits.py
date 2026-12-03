@@ -53,7 +53,8 @@ async def test_b2_quinto_mensaje_diario_429(client, auth_headers, conversation, 
 
     resp = await _send_json(client, auth_headers, str(conversation.id))
     assert resp.status_code == 429
-    assert "Volve a intentar manana" in resp.json()["detail"]
+    assert "Límite de 2 mensajes diarios alcanzado" in resp.json()["detail"]
+    assert "Volvé a intentar mañana" in resp.json()["detail"]
     # Verificar con session_factory que no se persistieron mensajes
     assert await _message_count(session_factory) == 0
 

@@ -21,6 +21,9 @@ bcrypt==4.2.1
 langchain-core==0.3.48
 langchain-groq==0.3.0
 
+# Token counting para ventana de historial
+tiktoken==0.8.0
+
 # Sanitizacion
 bleach==6.4.0
 

@@ -80,6 +80,10 @@ def _validate_scope(clean_text: str) -> None:
 
 
 async def _load_history_as_messages(conversation: Conversation, db: AsyncSession) -> list:
+    """Carga todo el historial (compatibilidad con límite actual de 2 turnos).
+    
+    Para conversaciones largas, usar _load_history_window() con límite de tokens.
+    """
     result = await db.execute(
         select(Message).where(Message.conversation_id == conversation.id).order_by(Message.created_at)
     )
@@ -90,6 +94,81 @@ async def _load_history_as_messages(conversation: Conversation, db: AsyncSession
             lc_messages.append(HumanMessage(content=m.content))
         else:
             lc_messages.append(AIMessage(content=m.content))
+    return lc_messages
+
+
+async def _load_history_window(
+    conversation: Conversation, 
+    db: AsyncSession, 
+    max_tokens: int = 4000,
+    model_name: str = "gpt-3.5-turbo"
+) -> list:
+    """Carga historial con ventana deslizante por tokens.
+    
+    Carga mensajes desde el más reciente hacia atrás hasta alcanzar max_tokens.
+    Útil cuando se aumente el límite de turnos por conversación.
+    
+    Args:
+        conversation: Conversación a cargar
+        db: Sesión de base de datos
+        max_tokens: Límite de tokens para el historial (default 4000)
+        model_name: Nombre del modelo para tiktoken (default gpt-3.5-turbo)
+    
+    Returns:
+        Lista de mensajes LangChain con SystemMessage + historial recortado
+    """
+    try:
+        import tiktoken
+        encoding = tiktoken.encoding_for_model(model_name)
+    except Exception:
+        # Fallback: estimación rough (~4 chars = 1 token)
+        encoding = None
+    
+    def count_tokens(text: str) -> int:
+        if encoding:
+            return len(encoding.encode(text))
+        return len(text) // 4
+    
+    # Cargar todos los mensajes ordenados por fecha (más recientes primero)
+    result = await db.execute(
+        select(Message)
+        .where(Message.conversation_id == conversation.id)
+        .order_by(Message.created_at.desc())
+    )
+    messages = result.scalars().all()
+    
+    # System prompt siempre incluido
+    system_content = _SYSTEM_PROMPTS[conversation.topic]
+    system_tokens = count_tokens(system_content)
+    
+    # Reservar tokens para system prompt + mensaje actual (estimado)
+    # max_tokens incluye system + history + current_user_message
+    available_tokens = max_tokens - system_tokens - 500  # 500 tokens para mensaje actual
+    
+    lc_messages = [SystemMessage(content=system_content)]
+    history_messages = []
+    used_tokens = 0
+    
+    # Iterar desde el más reciente hacia atrás
+    for m in messages:
+        content = m.content
+        msg_tokens = count_tokens(content)
+        
+        if used_tokens + msg_tokens > available_tokens:
+            break
+        
+        history_messages.append(m)
+        used_tokens += msg_tokens
+    
+    # Invertir para orden cronológico
+    history_messages.reverse()
+    
+    for m in history_messages:
+        if m.role == MessageRole.USER:
+            lc_messages.append(HumanMessage(content=m.content))
+        else:
+            lc_messages.append(AIMessage(content=m.content))
+    
     return lc_messages
 
 

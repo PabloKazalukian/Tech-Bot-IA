@@ -20,7 +20,7 @@ async def test_fallback_agenerate_primary_ok():
 
     provider = FallbackProvider([("primary", primary), ("fallback", fallback)])
     result = await provider.agenerate([HumanMessage(content="test")])
-    assert result == "respuesta primaria"
+    assert result.content == "respuesta primaria"
 
 
 @pytest.mark.asyncio
@@ -31,7 +31,7 @@ async def test_fallback_agenerate_primary_fails_fallback_responde():
 
     provider = FallbackProvider([("primary", primary), ("fallback", fallback)])
     result = await provider.agenerate([HumanMessage(content="test")])
-    assert result == "desde fallback"
+    assert result.content == "desde fallback"
 
 
 @pytest.mark.asyncio
@@ -43,7 +43,11 @@ async def test_fallback_astream_primary_fails_fallback_responde():
     provider = FallbackProvider([("primary", primary), ("fallback", fallback)])
     chunks = []
     async for piece in provider.astream([HumanMessage(content="test")]):
-        chunks.append(piece)
+        # FallbackProvider ahora puede yield str o StreamChunk
+        if isinstance(piece, str):
+            chunks.append(piece)
+        elif hasattr(piece, 'content') and piece.content:
+            chunks.append(piece.content)
     assert chunks == ["chunk1", "chunk2"]
 
 
@@ -72,7 +76,16 @@ async def test_fallback_cooldown_primary_recovers():
             self._call_count += 1
             if self._call_count == 1:
                 raise RuntimeError("primer fallo")
-            return "recuperado"
+            # FakeProvider.agenerate devuelve AIResponse
+            from app.ai.base_provider import AIResponse
+            return AIResponse(
+                content="recuperado",
+                input_tokens=10,
+                output_tokens=20,
+                cost_usd=0.000001,
+                provider="fake",
+                model="test-model",
+            )
 
     primary = FlakyProvider()
     fallback = FakeProvider(chunks=["fallback resp"])
@@ -81,7 +94,7 @@ async def test_fallback_cooldown_primary_recovers():
 
     # Primera llamada: primario falla, fallback responde
     result = await provider.agenerate([HumanMessage(content="test")])
-    assert result == "fallback resp"
+    assert result.content == "fallback resp"
 
     # Simular que paso el cooldown (monkeypatch time.monotonic)
     import time
@@ -94,7 +107,54 @@ async def test_fallback_cooldown_primary_recovers():
 
     # Segunda llamada: primario esta de vuelta
     result = await provider.agenerate([HumanMessage(content="test")])
-    assert result == "recuperado"
+    assert result.content == "recuperado"
+
+
+@pytest.mark.asyncio
+async def test_fallback_cooldown_primary_recovers():
+    """Despues del cooldown, el proveedor primario vuelve a intentarse."""
+    call_count = {"primary": 0}
+
+    class FlakyProvider(FakeProvider):
+        def __init__(self):
+            super().__init__(chunks=["ok"])
+            self._call_count = 0
+
+        async def agenerate(self, messages):
+            self._call_count += 1
+            if self._call_count == 1:
+                raise RuntimeError("primer fallo")
+            from app.ai.base_provider import AIResponse
+            return AIResponse(
+                content="recuperado",
+                input_tokens=10,
+                output_tokens=20,
+                cost_usd=0.000001,
+                provider="fake",
+                model="test-model",
+            )
+
+    primary = FlakyProvider()
+    fallback = FakeProvider(chunks=["fallback resp"])
+
+    provider = FallbackProvider([("primary", primary), ("fallback", fallback)])
+
+    # Primera llamada: primario falla, fallback responde
+    result = await provider.agenerate([HumanMessage(content="test")])
+    assert result.content == "fallback resp"
+
+    # Simular que paso el cooldown (monkeypatch time.monotonic)
+    import time
+
+    original_monotonic = time.monotonic
+    frozen_time = original_monotonic()
+
+    # Avanzar el reloj manualmente
+    provider._states[0]._cooldown_until = frozen_time - 1  # ya expiro
+
+    # Segunda llamada: primario esta de vuelta
+    result = await provider.agenerate([HumanMessage(content="test")])
+    assert result.content == "recuperado"
 
 
 @pytest.mark.asyncio

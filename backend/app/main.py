@@ -63,6 +63,8 @@ app = FastAPI(
     redoc_url="/redoc" if settings.is_dev else None,
     openapi_url="/openapi.json" if settings.is_dev else None,
     lifespan=lifespan,
+    proxy_headers=True,
+    forwarded_allow_ips="*",
 )
 
 # Session middleware para OAuth (Authlib) - usa SESSION_SECRET separado del JWT

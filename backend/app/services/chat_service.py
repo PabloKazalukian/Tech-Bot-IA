@@ -1,13 +1,14 @@
 import uuid
-from sqlalchemy import select
+from datetime import datetime, timezone
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.ai.base_provider import AIResponse
+from app.ai.base_provider import AIResponse, StreamChunk
 from app.ai.concurrency_guard import acquire_ai_slot, release_ai_slot
 from app.ai.provider_factory import get_ai_provider
 from app.config import settings
 from app.core.prompt_controller import prepare_user_prompt
-from app.core.rate_limiter import check_message_limits
+from app.core.rate_limiter import _reset_daily_counter_if_needed
 from app.models.conversation import Conversation
 from app.models.message import Message, MessageRole
 from app.models.usage import MessageUsage
@@ -21,15 +22,27 @@ class ChatService:
     
     Unifica: flujo JSON (send_message) y flujo streaming (send_message_stream).
     Elimina duplicación de _verify_ai_response / _verify_stream_response.
+    
+    Escalabilidad (Fase 1):
+    - Reserva de cuota atómica (UPDATE ... RETURNING) + commit ANTES de llamar al LLM
+    - LLM se ejecuta SIN transacción abierta ni row locks
+    - Persistencia en transacción NUEVA tras respuesta de IA
+    - Rollback de cuota si falla el LLM
     """
 
     def __init__(self, db: AsyncSession):
         self.db = db
 
-    async def lock_conversation_and_user(
+    # ------------------------------------------------------------------ #
+    # Helpers de transacciones y cuotas
+    # ------------------------------------------------------------------ #
+    async def _lock_conversation_for_iterations(
         self, conversation_id: uuid.UUID, current_user: User
-    ) -> tuple[Conversation, User]:
-        """Row lock sobre conversation y user para evitar carrera en rate limit."""
+    ) -> Conversation:
+        """Row lock SOLO sobre conversation para verificar iteraciones.
+        
+        NO bloquea user (messages_sent_today se reserva atómicamente).
+        """
         result = await self.db.execute(
             select(Conversation)
             .where(
@@ -44,13 +57,102 @@ class ChatService:
                 status_code=status.HTTP_404_NOT_FOUND, detail="Conversación no encontrada"
             )
 
-        result = await self.db.execute(
-            select(User).where(User.id == current_user.id).with_for_update()
-        )
-        user = result.scalar_one()
+        # Verificar límite de iteraciones por conversación (con lock)
+        if conversation.iterations_used >= settings.MAX_ITERATIONS_PER_CONVERSATION:
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail=(
+                    f"Esta conversación alcanzó el límite de "
+                    f"{settings.MAX_ITERATIONS_PER_CONVERSATION} intercambios. "
+                    "Iniciá una nueva conversación."
+                ),
+            )
+        return conversation
 
-        check_message_limits(user, conversation)
+    async def validate_and_reserve_quota(
+        self, conversation_id: uuid.UUID, current_user: User
+    ) -> tuple[Conversation, User]:
+        """Validación previa para streaming: lock conversation + check iteraciones + reserva cuota.
+        
+        Se llama ANTES de crear el StreamingResponse para poder devolver 404/429 como HTTP status.
+        Lanza HTTPException si falla (404, 429).
+        
+        Returns: (conversation, user) con cuota ya reservada y commit hecho.
+        """
+        # 1. Lock conversation + check iteraciones
+        conversation = await self._lock_conversation_for_iterations(conversation_id, current_user)
+        
+        # 2. Reserva atómica de cuota (commit interno)
+        user = await self._reserve_quota_atomic(current_user.id)
+        
         return conversation, user
+
+    async def _reserve_quota_atomic(self, user_id: uuid.UUID) -> User:
+        """Reserva 1 cuota diaria atómicamente y devuelve el user fresco.
+        
+        Hace UPDATE users SET messages_sent_today = messages_sent_today + 1
+        WHERE id = :uid AND messages_sent_today < :limit RETURNING id
+        
+        Lanza HTTPException 429 si se alcanzó el límite.
+        Returns user fresco con la cuota ya incrementada.
+        """
+        # Primero obtener user fresco para verificar límite y reset diario
+        result = await self.db.execute(select(User).where(User.id == user_id))
+        user = result.scalar_one()
+        
+        # Reset diario si cambió el día UTC (en Python, no en DB)
+        _reset_daily_counter_if_needed(user)
+        
+        limit = user.daily_message_limit
+        if user.messages_sent_today >= limit:
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail=(
+                    f"Límite de {limit} mensajes diarios "
+                    "alcanzado. Volvé a intentar mañana."
+                ),
+            )
+
+        # UPDATE atómico con RETURNING - evita race condition sin row lock prolongado
+        result = await self.db.execute(
+            text("""
+                UPDATE users 
+                SET messages_sent_today = messages_sent_today + 1 
+                WHERE id = :uid AND messages_sent_today < :limit 
+                RETURNING id
+            """),
+            {"uid": user_id, "limit": limit},
+        )
+        reserved = result.scalar_one_or_none() is not None
+        
+        if not reserved:
+            # Race condition: otra request ganó la cuota
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail=(
+                    f"Límite de {limit} mensajes diarios "
+                    "alcanzado. Volvé a intentar mañana."
+                ),
+            )
+        
+        # Commit inmediato: libera conexión y locks
+        await self.db.commit()
+        # Recargar user fresco tras el commit
+        result = await self.db.execute(select(User).where(User.id == user_id))
+        user = result.scalar_one()
+        
+        return user
+
+    async def _rollback_quota(self, user: User) -> None:
+        """Revierte la reserva de cuota (decrementa messages_sent_today).
+        
+        Se llama en una transacción NUEVA si el LLM falla.
+        """
+        await self.db.execute(
+            text("UPDATE users SET messages_sent_today = messages_sent_today - 1 WHERE id = :uid"),
+            {"uid": user.id},
+        )
+        await self.db.commit()
 
     @staticmethod
     def _verify_ai_response(text: str) -> str:
@@ -78,7 +180,8 @@ class ChatService:
         Si se proporciona ai_response, también persiste MessageUsage con tokens y costo.
         """
         conversation.iterations_used += 1
-        user.messages_sent_today += 1
+        # user.messages_sent_today YA fue incrementado en _reserve_quota_atomic
+        # No lo incrementamos aquí de nuevo
 
         # Primero persistir los mensajes para asegurar que tengan IDs generados
         self.db.add_all([user_message, assistant_message, conversation, user])
@@ -115,14 +218,20 @@ class ChatService:
         self, conversation_id: uuid.UUID, payload: MessageIn, current_user: User
     ) -> tuple[Message, Message, int, int]:
         """Procesa mensaje completo (no streaming). Devuelve (user_msg, assistant_msg, iterations_used, iterations_remaining)."""
-        conversation, user = await self.lock_conversation_and_user(
-            conversation_id, current_user
-        )
+        # 1. Validación previa + reserva atómica de cuota
+        conversation, user = await self.validate_and_reserve_quota(conversation_id, current_user)
 
-        user_message, assistant_message, ai_response = await self._process_user_prompt(
-            conversation, payload.content, user
-        )
+        # 2. LLM SIN transacción (conexión libre, sin locks)
+        try:
+            user_message, assistant_message, ai_response = await self._process_user_prompt(
+                conversation, payload.content, user
+            )
+        except Exception:
+            # 3. Rollback de cuota en transacción NUEVA
+            await self._rollback_quota(user)
+            raise
 
+        # 4. Persistir en transacción NUEVA
         iterations_used, iterations_remaining = await self._persist_and_count(
             conversation, user, user_message, assistant_message, ai_response
         )
@@ -177,15 +286,17 @@ class ChatService:
         conversation: Conversation | None = None,
         user: User | None = None,
     ):
-        """Generador de eventos SSE para streaming.
+        """Generador de eventos SSE para streaming real.
         
         Yields:
             dict: eventos tipo meta, token, done, error
+            
+        Nota: conversation y user deben venir pre-validados (via validate_and_reserve_quota)
+        para que el router pueda devolver 404/429 ANTES de abrir el stream.
         """
+        # conversation y user ya vienen validados y con cuota reservada
         if conversation is None or user is None:
-            conversation, user = await self.lock_conversation_and_user(
-                conversation_id, current_user
-            )
+            raise RuntimeError("send_message_stream requiere conversation y user pre-validados")
 
         user_message_id = uuid.uuid4()
         assistant_message_id = uuid.uuid4()
@@ -196,6 +307,8 @@ class ChatService:
                 conversation, payload.content, self.db, user
             )
         except HTTPException as exc:
+            # Rollback cuota si falla validación/guardrail
+            await self._rollback_quota(user)
             yield {"type": "error", "detail": exc.detail}
             return
 
@@ -220,34 +333,89 @@ class ChatService:
             "assistant_message_id": str(assistant_message_id),
         }
 
-        # 3. Obtener respuesta completa con usage (para persistir MessageUsage)
-        #    y luego hacer streaming del contenido
-        ai_response: AIResponse
+        # 3. Streaming REAL con semáforo de concurrencia
+        collected_content = []
+        final_ai_response: AIResponse | None = None
+        
         try:
+            await acquire_ai_slot()
             provider = get_ai_provider()
-            ai_response = await provider.agenerate(history)
-            ai_text = self._verify_ai_response(ai_response.content)
+            
+            # Streaming real token a token
+            async for chunk in provider.astream(history):
+                if isinstance(chunk, StreamChunk):
+                    if chunk.content:
+                        collected_content.append(chunk.content)
+                        yield {"type": "token", "content": chunk.content}
+                    
+                    # Último chunk con usage
+                    if chunk.is_final:
+                        final_ai_response = AIResponse(
+                            content="".join(collected_content),
+                            input_tokens=chunk.input_tokens or 0,
+                            output_tokens=chunk.output_tokens or 0,
+                            cost_usd=chunk.cost_usd or 0.0,
+                            provider="groq",
+                            model=settings.GROQ_MODEL,
+                        )
+                else:
+                    # Compatibilidad: proveedores antiguos que yield str
+                    collected_content.append(chunk)
+                    yield {"type": "token", "content": chunk}
+            
+            # Verificar que hubo respuesta
+            if not collected_content:
+                raise HTTPException(
+                    status_code=status.HTTP_502_BAD_GATEWAY,
+                    detail="La IA no generó una respuesta válida. Intenta de nuevo.",
+                )
+            
+            ai_text = self._verify_ai_response("".join(collected_content))
+            
         except Exception as exc:
-            await self.db.rollback()
+            release_ai_slot()
+            # Rollback cuota en transacción NUEVA
+            await self._rollback_quota(user)
             yield {
                 "type": "error",
                 "detail": "El proveedor de IA no respondió correctamente. Intenta de nuevo.",
             }
             return
+        finally:
+            release_ai_slot()
 
-        # 4. Streaming de tokens (simulado desde respuesta completa)
-        #    Nota: Para streaming real con usage, el proveedor debería soportar
-        #    usage en el último chunk. Aquí usamos la respuesta completa.
-        for piece in [ai_text[i:i+10] for i in range(0, len(ai_text), 10)]:
-            yield {"type": "token", "content": piece}
-
-        # 5. Persistir y contador (con usage)
+        # 4. Persistir y contador (con usage) en transacción NUEVA
         assistant_message.content = ai_text
+        
+        # Si no hay usage del streaming, usar agenerate para obtenerlo
+        if final_ai_response is None or final_ai_response.input_tokens == 0:
+            try:
+                provider = get_ai_provider()
+                full_response = await provider.agenerate(history)
+                final_ai_response = AIResponse(
+                    content=ai_text,
+                    input_tokens=full_response.input_tokens,
+                    output_tokens=full_response.output_tokens,
+                    cost_usd=full_response.cost_usd,
+                    provider="groq",
+                    model=settings.GROQ_MODEL,
+                )
+            except Exception:
+                # Si falla, persistir sin usage
+                final_ai_response = AIResponse(
+                    content=ai_text,
+                    input_tokens=0,
+                    output_tokens=0,
+                    cost_usd=0.0,
+                    provider="groq",
+                    model=settings.GROQ_MODEL,
+                )
+
         iterations_used, iterations_remaining = await self._persist_and_count(
-            conversation, user, user_message, assistant_message, ai_response
+            conversation, user, user_message, assistant_message, final_ai_response
         )
 
-        # 6. Evento done final
+        # 5. Evento done final
         yield {
             "type": "done",
             "user_message": MessageOut.model_validate(user_message).model_dump(mode="json"),

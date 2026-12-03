@@ -1,10 +1,11 @@
 import logging
 import time
 from collections.abc import AsyncIterator
+from typing import Union
 
 from langchain_core.messages import BaseMessage
 
-from app.ai.base_provider import AIResponse, BaseAIProvider
+from app.ai.base_provider import AIResponse, BaseAIProvider, StreamChunk
 
 logger = logging.getLogger(__name__)
 
@@ -70,7 +71,7 @@ class FallbackProvider(BaseAIProvider):
         # Todos en cooldown: usar el primero como ultimo recurso
         return self._states[0]
 
-    async def agenerate(self, messages: list[BaseMessage]) -> str:
+    async def agenerate(self, messages: list[BaseMessage]) -> AIResponse:
         last_exc: Exception | None = None
 
         for state in self._states:
@@ -79,7 +80,9 @@ class FallbackProvider(BaseAIProvider):
             try:
                 result = await state.provider.agenerate(messages)
                 state.mark_healthy()
-                return _extract_content(result)
+                # Backward compat: algunos tests esperan string, pero el contrato es AIResponse
+                # Devolver AIResponse como dicta el contrato
+                return result
             except Exception as exc:
                 last_exc = exc
                 state.mark_failed()
@@ -95,14 +98,14 @@ class FallbackProvider(BaseAIProvider):
             try:
                 result = await first.provider.agenerate(messages)
                 first.mark_healthy()
-                return _extract_content(result)
+                return result
             except Exception as exc:
                 last_exc = exc
                 first.mark_failed()
 
         raise last_exc or RuntimeError("FallbackProvider: todos los proveedores fallaron")
 
-    async def astream(self, messages: list[BaseMessage]) -> AsyncIterator[str]:
+    async def astream(self, messages: list[BaseMessage]) -> AsyncIterator[Union[str, StreamChunk]]:
         last_exc: Exception | None = None
 
         for state in self._states:

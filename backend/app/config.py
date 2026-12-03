@@ -58,6 +58,9 @@ class Settings(BaseSettings):
     # --- Prompt controller ---
     MAX_PROMPT_LENGTH: int = 2000
 
+    # --- IA / LLM limits ---
+    GROQ_MAX_TOKENS: int = Field(default=4096, description="Max tokens per Groq response")
+
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
     def __init__(self, **kwargs):

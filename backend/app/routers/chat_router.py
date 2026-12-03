@@ -47,9 +47,14 @@ async def send_message_stream(
     current_user=Depends(get_current_user),
     chat_service: ChatService = Depends(get_chat_service),
 ):
-    """Variante streaming (SSE). Eventos: meta → token* → done / error."""
-    # Validar ownership y rate limits antes de abrir el StreamingResponse (404 / 429)
-    conversation, user = await chat_service.lock_conversation_and_user(
+    """Variante streaming (SSE). Eventos: meta → token* → done / error.
+    
+    Validación previa (ownership, iteraciones, cuota diaria) ANTES de abrir el stream
+    para poder devolver 404/429 como HTTP status codes.
+    """
+    # Validación previa: lock conversation + check iteraciones + reserva atómica cuota
+    # Lanza HTTPException 404/429 si falla, ANTES de crear StreamingResponse
+    conversation, user = await chat_service.validate_and_reserve_quota(
         conversation_id, current_user
     )
 

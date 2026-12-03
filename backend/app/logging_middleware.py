@@ -5,6 +5,7 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
 
 from app.auth.jwt_handler import decode_access_token
+from app.core.device_cookie import get_client_ip
 
 logger = logging.getLogger("app.requests")
 
@@ -30,7 +31,7 @@ class RequestLoggingMiddleware(BaseHTTPMiddleware):
         start = time.perf_counter()
         response = await call_next(request)
         elapsed_ms = (time.perf_counter() - start) * 1000
-        ip = request.client.host if request.client else "-"
+        ip = get_client_ip(request) or "-"
         logger.info(
             "%s %s -> %d  (%.0f ms)  ip=%s  user=%s",
             request.method,

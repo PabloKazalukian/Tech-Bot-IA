@@ -5,6 +5,7 @@ para correr sin red a Groq."""
 import os
 import uuid
 from collections.abc import AsyncIterator
+from typing import Union
 
 import pytest
 import pytest_asyncio
@@ -26,7 +27,7 @@ os.environ.setdefault("MAX_ITERATIONS_PER_CONVERSATION", "2")
 os.environ.setdefault("JWT_ACCESS_EXPIRE_MINUTES", "15")
 os.environ.setdefault("JWT_REFRESH_EXPIRE_DAYS", "7")
 
-from app.ai.base_provider import AIResponse, BaseAIProvider
+from app.ai.base_provider import AIResponse, BaseAIProvider, StreamChunk
 from app.auth.dependencies import get_current_user
 from app.config import settings
 from app.database import Base, get_db
@@ -87,11 +88,20 @@ class FakeProvider(BaseAIProvider):
             model="test-model",
         )
 
-    async def astream(self, messages: list[BaseMessage]) -> AsyncIterator[str]:
+    async def astream(self, messages: list[BaseMessage]) -> AsyncIterator[Union[str, StreamChunk]]:
         if self._fail:
             raise RuntimeError("fake provider fallo")
-        for piece in self._chunks:
+        for i, piece in enumerate(self._chunks):
+            # Yield str para compatibilidad con tests antiguos
             yield piece
+        # Yield final chunk con usage
+        yield StreamChunk(
+            content="",
+            input_tokens=self._input_tokens,
+            output_tokens=self._output_tokens,
+            cost_usd=0.000001,
+            is_final=True,
+        )
 
 
 @pytest_asyncio.fixture(scope="session")
