@@ -1,3 +1,5 @@
+import asyncio
+import logging
 import uuid
 from datetime import datetime, timezone
 from sqlalchemy import select, text
@@ -15,6 +17,8 @@ from app.models.usage import MessageUsage
 from app.models.user import User
 from app.schemas.schemas import MessageIn, MessageOut
 from fastapi import HTTPException, status
+
+logger = logging.getLogger(__name__)
 
 
 class ChatService:
@@ -336,18 +340,22 @@ class ChatService:
         # 3. Streaming REAL con semáforo de concurrencia
         collected_content = []
         final_ai_response: AIResponse | None = None
-        
+        # Se libera en `finally` SIEMPRE (éxito, error o cancelación), una sola vez.
+        # Si `acquire_ai_slot` falla (503) el flag queda False y no se libera de más.
+        slot_acquired = False
+
         try:
             await acquire_ai_slot()
+            slot_acquired = True
             provider = get_ai_provider()
-            
+
             # Streaming real token a token
             async for chunk in provider.astream(history):
                 if isinstance(chunk, StreamChunk):
                     if chunk.content:
                         collected_content.append(chunk.content)
                         yield {"type": "token", "content": chunk.content}
-                    
+
                     # Último chunk con usage
                     if chunk.is_final:
                         final_ai_response = AIResponse(
@@ -362,18 +370,42 @@ class ChatService:
                     # Compatibilidad: proveedores antiguos que yield str
                     collected_content.append(chunk)
                     yield {"type": "token", "content": chunk}
-            
+
             # Verificar que hubo respuesta
             if not collected_content:
                 raise HTTPException(
                     status_code=status.HTTP_502_BAD_GATEWAY,
                     detail="La IA no generó una respuesta válida. Intenta de nuevo.",
                 )
-            
+
             ai_text = self._verify_ai_response("".join(collected_content))
-            
+
+        except asyncio.CancelledError:
+            # Cliente se desconectó mid-stream (cerró browser, red falló).
+            # Decisión (Fase 2): NO persistir la respuesta parcial. Se devuelve la
+            # cuota para que el usuario pueda reintentar sin penalización.
+            logger.info(
+                "Stream cancelado por desconexión cliente "
+                "(conversation=%s, user=%s, tokens_emitidos=%d)",
+                conversation.id,
+                user.id,
+                len(collected_content),
+            )
+            try:
+                await self._rollback_quota(user)
+            except asyncio.CancelledError:
+                # Cancelación re-entregada durante el cleanup: best-effort
+                logger.warning(
+                    "Rollback de cuota interrumpido por cancelación repetida "
+                    "(conversation=%s, user=%s)",
+                    conversation.id,
+                    user.id,
+                )
+            raise  # Re-raise para que ASGI cierre la conexión correctamente
         except Exception as exc:
-            release_ai_slot()
+            logger.warning(
+                "Stream falló para conversation=%s: %s", conversation.id, exc
+            )
             # Rollback cuota en transacción NUEVA
             await self._rollback_quota(user)
             yield {
@@ -382,7 +414,8 @@ class ChatService:
             }
             return
         finally:
-            release_ai_slot()
+            if slot_acquired:
+                release_ai_slot()
 
         # 4. Persistir y contador (con usage) en transacción NUEVA
         assistant_message.content = ai_text

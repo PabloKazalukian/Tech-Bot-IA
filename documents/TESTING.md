@@ -1,6 +1,6 @@
 # Tech-Bot-IA — Cómo funcionan los tests
 
-> Estado 2026-09-07: **backend `pytest`: 57 passed** (B1–B12 + auth manual/device/cookies + guardrails + fallback + **auth E2E**) · **frontend `vitest`: 21 passed** · `tsc --noEmit` limpio.
+> Estado 2026-12-03: **backend `pytest`: 78 passed** (B1–B12 + B9/B10 de resiliencia/streaming + observabilidad + auth manual/device/cookies + guardrails + fallback + **auth E2E** + migraciones) · **frontend `vitest`: 21 passed** · `tsc --noEmit` limpio.
 
 El repo tiene dos suites independientes que verifican los invariantes que se
 validaron a mano al integrar conversaciones + chat. Ambos corren **offline**:
@@ -29,10 +29,12 @@ python -m venv .venv
 pip install -r requirements-dev.txt
 
 # 3. Correr la suite (o un subset)
-pytest                          # los 57
-pytest -k b1                    # solo los de "b1"
-pytest -k "b5 or b6"            # streaming
-pytest tests/test_streaming.py  # un archivo
+pytest                              # los 78
+pytest -k b1                        # solo los de "b1"
+pytest -k "b5 or b6"                # streaming
+pytest tests/test_streaming.py      # un archivo
+pytest tests/test_observability.py  # health/ready/metrics/logs
+pytest tests/test_fallback_provider.py  # circuit breaker / resiliencia IA
 ```
 
 ### Arquitectura del fixture
@@ -55,8 +57,13 @@ fixtures async (session/testcontainers → engine → session factory → app).
 | `fake_provider` | function | `monkeypatch` a `get_ai_provider` en `chat_router` y `prompt_controller`; devuelve `use(provider)` para inyectar el `FakeProvider` de cada caso. |
 
 `FakeProvider` (`conftest.py`) es un stub de `BaseAIProvider` con chunks
-deterministas (`["Hola", " desde", " el test"]`) o `fail=True` para simular
-fallos del proveedor.
+deterministas (`["Hola", " desde", " el test"]`). Para simular fallos acepta:
+
+- `fail=True` → `RuntimeError` genérico (legacy).
+- `fail_status=<int>` → `httpx.HTTPStatusError` con ese status (p. ej. `400`,
+  `429`, `500`), para testear el cooldown selectivo del circuit breaker.
+- `fail_exception=<Exception>` → la excepción exacta (p. ej.
+  `asyncio.TimeoutError`).
 
 ### Configuración (`pytest.ini`)
 
@@ -78,16 +85,28 @@ Las dos opciones de loop en **session** evitan el *loop-mismatch* entre fixtures
 | Archivo | Casos | Invariantes |
 | --- | --- | --- |
 | `test_rate_limits.py` | B1–B4 | 1er mensaje pasa y persiste (user+assistant, contador día 1); **5º mensaje diario → 429**; **stream con cuota agotada → 429 plano** (no evento SSE error); **conversación sin turnos → 429**. |
-| `test_streaming.py` | B5–B8 | SSE feliz (meta→tokens→done, `iterations_used/remaining`); fallo del provider → evento `error` + **rollback sin cobrar**; respuesta vacía → `error` + rollback; unidad de `_sse`/`_verify_stream_response`. |
+| `test_streaming.py` | B5–B10 | SSE feliz (meta→tokens→done, `iterations_used/remaining`); fallo del provider → evento `error` + **rollback sin cobrar**; respuesta vacía → `error` + rollback; unidad de `_sse`/`_verify_stream_response`. **B9**: desconexión del cliente mid-stream (task cancelada) → **libera el semáforo**, devuelve la cuota y **no persiste el parcial**. **B10**: el slot del semáforo se libera tras un stream exitoso (regresión de leak). |
 | `test_auth_ownership.py` | B9–B10 | 401 sin token o con token inválido; 404 para conversación ajena (GET/PATCH/DELETE) y sin fuga en la lista del dueño. |
 | `test_sanitization.py` | B11, B11b, B11c | HTML limpiado y `raw_content` auditado; inyección neutralizada; contenido que queda vacío → 400. |
 | `test_conversation_crud.py` | B12 | CRUD completo (crear/listar/renombrar/borrar), título por defecto, título vacío → 422, ids inexistentes → 404. |
 | `test_auth_e2e.py` | A1–A3 | **E2E del flujo de auth**: ciclo completo anónimo → registro (upgradea la MISMA cuenta) → `/me` → logout (cuenta nueva) → login (vuelve a la registrada) → persistencia; login con credenciales incorrectas → 401 sin cookie; email duplicado → 409. |
+| `test_observability.py` | 11 | `/health` (liveness sin DB) y `/ready` (readiness con `SELECT 1`; 503 si la DB cae); `X-Request-ID` generado/propagado/único; log `http_request` con `duration_ms` + `request_id`; `JsonFormatter` válido; **duración del log = stream completo** (provider que duerme 100 ms ⇒ `duration_ms ≥ 80`, imposible con `BaseHTTPMiddleware`); `/metrics` expone counters/histogramas/gauge. |
 
 Otros archivos de la suite (fuera de la numeración B): `test_register_login.py`
 (7), `test_device_session.py` (5), `test_cookies.py` (8), `test_ai_guardrails.py`
-(13), `test_fallback_provider.py` (7) — cubren registro/login manual, sesión de
-dispositivo, cookies por entorno y guardrails/fallback del proveedor de IA.
+(13), `test_fallback_provider.py` (14), `test_migrations.py` (1) — cubren
+registro/login manual, sesión de dispositivo, cookies por entorno,
+guardrails del proveedor, circuit breaker/resiliencia de IA y que las
+migraciones de Alembic aplican sobre un esquema limpio.
+
+`test_fallback_provider.py` cubre el **circuit breaker** (`FallbackProvider`):
+- `agenerate`/`astream` usan el fallback solo ante errores **reintentables**
+  (`429`, `5xx`, timeouts); un `400`/`401` **no** activa cooldown ni fallback.
+- Cooldown: el primario se reintenta después del período y se marca `healthy`.
+- Streaming: **no hay fallback una vez emitido el primer token** (propaga el
+  error); sí lo hay si falla antes del primer chunk.
+- `_is_retryable_error`, valores por defecto y que el código muerto
+  (`_pick_provider`, bloques finales inalcanzables) ya no exista.
 
 ### E2E de auth (`test_auth_e2e.py`)
 
@@ -124,6 +143,45 @@ de 401 por reutilizar la sesión anterior).
   (`<script>alert(1)</script>` → `alert(1) hola`); se aserta ausencia de tags.
 - **B1**: el orden de filas por `Message.role` es el de la declaración del Enum
   (`user` antes que `assistant`), no alfabético.
+- **Semáforo de IA**: `send_message_stream` libera el slot en `finally` con el
+  flag `slot_acquired`. Si se libera en los `except` y además en `finally` se
+  **sobre-libera**; si se olvida el `finally` se **filtra** el slot (tras 3
+  requests exitosos se bloquea toda la IA). B10 es la regresión de ese leak.
+- **Desconexión del cliente**: cuando la task del stream se cancela,
+  `asyncio.CancelledError` (que hereda de `BaseException`, no de `Exception`)
+  atraviesa `FallbackProvider` sin ser capturado por su `except Exception`, y
+  `chat_service` hace el rollback de cuota + re-raise. No persistir el parcial
+  es intencional (Opción A del plan): el usuario puede reintentar sin costo.
+
+### Resiliencia y observabilidad (fase 3)
+
+Código nuevo (sin dependencias extra, todo stdlib):
+
+- `app/observability/context.py` — request-id por request (`contextvars`).
+- `app/observability/logging_config.py` — `JsonFormatter` (prod) / `PlainFormatter`
+  (dev), ambos con `request_id`; `configure_logging()` idempotente.
+- `app/observability/metrics.py` — registry compatible con Prometheus (counter,
+  gauge, histogram; formato texto `0.0.4`).
+- `app/observability/middleware.py` — middleware **ASGI puro**
+  (`ObservabilityMiddleware`) que reemplaza a `BaseHTTPMiddleware`: inyecta
+  `X-Request-ID`, setea el contexto y loguea/metrica recién en el último chunk
+  (`more_body=False`) → mide el stream SSE completo, no solo los headers.
+
+Endpoints:
+
+| Endpoint | Propósito | Comportamiento |
+| --- | --- | --- |
+| `GET /health` | Liveness | `200 {"status":"ok"}` sin tocar la DB. |
+| `GET /ready` | Readiness | `SELECT 1`; `200` si la DB responde, `503` si no. |
+| `GET /metrics` | Scraping Prometheus | `text/plain; version=0.0.4` con métricas HTTP + IA. |
+
+Métricas expuestas: `http_requests_total`, `http_request_duration_seconds`
+(histograma), `http_requests_in_progress`, `ai_provider_requests_total`,
+`ai_provider_duration_seconds`, `ai_stream_chunks_total`.
+
+**Circuit breaker en producción**: `get_ai_provider()` ahora **siempre** envuelve
+la cadena en `FallbackProvider` (aunque haya un solo proveedor), por lo que el
+cooldown/reintento se ejecuta de verdad en prod (antes solo en tests).
 
 ---
 

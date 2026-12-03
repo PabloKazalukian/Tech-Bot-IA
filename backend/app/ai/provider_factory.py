@@ -31,6 +31,4 @@ def _build_provider_chain() -> list[tuple[str, BaseAIProvider]]:
 @lru_cache
 def get_ai_provider() -> BaseAIProvider:
     chain = _build_provider_chain()
-    if len(chain) == 1:
-        return chain[0][1]
     return FallbackProvider(chain)

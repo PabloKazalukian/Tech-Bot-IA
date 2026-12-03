@@ -1,6 +1,8 @@
-"""B5–B8: streaming SSE (feliz, fallo del provider, respuesta vacia) e invariante
-"no se cobra si falla" (rollback sin persistencia ni incrementos)."""
+"""B5–B9: streaming SSE (feliz, fallo del provider, respuesta vacia, desconexion
+de cliente) e invariante "no se cobra si falla" (rollback sin persistencia ni
+incrementos)."""
 
+import asyncio
 import json
 
 import pytest
@@ -10,6 +12,8 @@ from sqlalchemy import select
 from app.models.conversation import Conversation
 from app.models.message import Message
 from app.models.user import User
+from app.schemas.schemas import MessageIn
+from app.services.chat_service import ChatService
 from conftest import FakeProvider
 
 
@@ -114,3 +118,96 @@ async def test_b8_unidad_sse_y_verificacion():
         ChatService._verify_ai_response("")
     with pytest.raises(HTTPException):
         ChatService._verify_ai_response("   \n  ")
+
+
+class _HangingStreamProvider(FakeProvider):
+    """Emite un token y luego queda colgado esperando (simula stream abierto).
+
+    Permite cancelar la task para emular la desconexión del cliente mid-stream.
+    """
+
+    def __init__(self) -> None:
+        super().__init__(chunks=["parcial"])
+        self.started = asyncio.Event()
+
+    async def astream(self, messages):
+        yield "parcial"
+        self.started.set()
+        # Nunca termina: la única salida es la cancelación de la task
+        await asyncio.Event().wait()
+
+
+async def test_b9_client_disconnect_rollback_quota(
+    db, conversation, user, fake_provider, session_factory
+):
+    """B9: si el cliente se desconecta mid-stream (task cancelada), se libera el
+    cupo del semáforo, se devuelve la cuota y NO se persiste la respuesta parcial."""
+    from app.ai.concurrency_guard import _get_semaphore
+    from app.models.conversation import Conversation as Conv
+
+    hanging = _HangingStreamProvider()
+    fake_provider(hanging)
+
+    service = ChatService(db)
+    conv, current_user = await service.validate_and_reserve_quota(conversation.id, user)
+
+    payload = MessageIn(content="hola, me voy a desconectar")
+    chat_stream = service.send_message_stream(
+        conversation.id, payload, current_user, conversation=conv, user=current_user
+    )
+
+    sem = _get_semaphore()
+    slots_before = sem._value  # asyncio.Semaphore expone _value (uso interno, solo test)
+
+    async def consume():
+        async for _event in chat_stream:
+            pass
+
+    task = asyncio.create_task(consume())
+    # Esperar a que el provider empiece a streamear (ya emitió el primer token)
+    await asyncio.wait_for(hanging.started.wait(), timeout=5.0)
+
+    # Simular desconexión del cliente
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    # El semáforo se liberó exactamente una vez
+    assert sem._value == slots_before
+
+    # No se persistió nada y la cuota volvió a 0
+    assert await _rows(session_factory) == []
+    async with session_factory() as s:
+        u = (await s.execute(select(User).where(User.id == user.id))).scalar_one()
+        assert u.messages_sent_today == 0
+        c = (await s.execute(select(Conv))).scalar_one()
+        assert c.iterations_used == 0
+
+
+async def test_b10_semaphore_released_on_stream_success(
+    db, conversation, user, fake_provider, session_factory
+):
+    """B10: un stream exitoso libera el slot del semáforo (no hay leak)."""
+    from app.ai.concurrency_guard import _get_semaphore
+
+    fake_provider(FakeProvider(chunks=["A", "B", "C"]))
+
+    service = ChatService(db)
+    conv, current_user = await service.validate_and_reserve_quota(conversation.id, user)
+
+    sem = _get_semaphore()
+    slots_before = sem._value
+
+    events = []
+    async for event in service.send_message_stream(
+        conversation.id,
+        MessageIn(content="hola stream"),
+        current_user,
+        conversation=conv,
+        user=current_user,
+    ):
+        events.append(event)
+
+    assert events[-1]["type"] == "done"
+    # El semáforo quedó como estaba (slot liberado tras el éxito)
+    assert sem._value == slots_before

@@ -3,6 +3,7 @@
 import asyncio
 
 import pytest
+import httpx
 from langchain_core.messages import HumanMessage
 
 from app.ai.fallback_provider import FallbackProvider
@@ -25,8 +26,9 @@ async def test_fallback_agenerate_primary_ok():
 
 @pytest.mark.asyncio
 async def test_fallback_agenerate_primary_fails_fallback_responde():
-    """Si el primario falla, el fallback responde sin que el usuario vea error."""
-    primary = FakeProvider(fail=True)
+    """Si el primario falla con error reintentable, el fallback responde."""
+    # Usar error 500 (reintentable) en lugar de RuntimeError genérico
+    primary = FakeProvider(fail=True, fail_status=500)
     fallback = FakeProvider(chunks=["desde fallback"])
 
     provider = FallbackProvider([("primary", primary), ("fallback", fallback)])
@@ -36,14 +38,13 @@ async def test_fallback_agenerate_primary_fails_fallback_responde():
 
 @pytest.mark.asyncio
 async def test_fallback_astream_primary_fails_fallback_responde():
-    """Streaming: si el primario falla, el fallback streamea la respuesta."""
-    primary = FakeProvider(fail=True)
+    """Streaming: si el primario falla con error reintentable, el fallback streamea."""
+    primary = FakeProvider(fail=True, fail_status=500)
     fallback = FakeProvider(chunks=["chunk1", "chunk2"])
 
     provider = FallbackProvider([("primary", primary), ("fallback", fallback)])
     chunks = []
     async for piece in provider.astream([HumanMessage(content="test")]):
-        # FallbackProvider ahora puede yield str o StreamChunk
         if isinstance(piece, str):
             chunks.append(piece)
         elif hasattr(piece, 'content') and piece.content:
@@ -53,12 +54,12 @@ async def test_fallback_astream_primary_fails_fallback_responde():
 
 @pytest.mark.asyncio
 async def test_fallback_both_fail_raises():
-    """Si todos los proveedores fallan, se propaga la excepcion del ultimo."""
-    primary = FakeProvider(fail=True)
-    fallback = FakeProvider(fail=True)
+    """Si todos los proveedores fallan con error reintentable, se propaga la excepcion."""
+    primary = FakeProvider(fail=True, fail_status=500)
+    fallback = FakeProvider(fail=True, fail_status=500)
 
     provider = FallbackProvider([("primary", primary), ("fallback", fallback)])
-    with pytest.raises(RuntimeError, match="fake provider fallo"):
+    with pytest.raises(httpx.HTTPStatusError):
         await provider.agenerate([HumanMessage(content="test")])
 
 
@@ -75,8 +76,10 @@ async def test_fallback_cooldown_primary_recovers():
         async def agenerate(self, messages):
             self._call_count += 1
             if self._call_count == 1:
-                raise RuntimeError("primer fallo")
-            # FakeProvider.agenerate devuelve AIResponse
+                # Error 500 = reintentable, activa cooldown
+                raise httpx.HTTPStatusError(
+                    "primer fallo", request=None, response=httpx.Response(500)
+                )
             from app.ai.base_provider import AIResponse
             return AIResponse(
                 content="recuperado",
@@ -92,17 +95,13 @@ async def test_fallback_cooldown_primary_recovers():
 
     provider = FallbackProvider([("primary", primary), ("fallback", fallback)])
 
-    # Primera llamada: primario falla, fallback responde
+    # Primera llamada: primario falla (500), fallback responde
     result = await provider.agenerate([HumanMessage(content="test")])
     assert result.content == "fallback resp"
 
-    # Simular que paso el cooldown (monkeypatch time.monotonic)
+    # Simular que paso el cooldown
     import time
-
-    original_monotonic = time.monotonic
-    frozen_time = original_monotonic()
-
-    # Avanzar el reloj manualmente
+    frozen_time = time.monotonic()
     provider._states[0]._cooldown_until = frozen_time - 1  # ya expiro
 
     # Segunda llamada: primario esta de vuelta
@@ -111,50 +110,124 @@ async def test_fallback_cooldown_primary_recovers():
 
 
 @pytest.mark.asyncio
-async def test_fallback_cooldown_primary_recovers():
-    """Despues del cooldown, el proveedor primario vuelve a intentarse."""
-    call_count = {"primary": 0}
-
-    class FlakyProvider(FakeProvider):
-        def __init__(self):
-            super().__init__(chunks=["ok"])
-            self._call_count = 0
-
-        async def agenerate(self, messages):
-            self._call_count += 1
-            if self._call_count == 1:
-                raise RuntimeError("primer fallo")
-            from app.ai.base_provider import AIResponse
-            return AIResponse(
-                content="recuperado",
-                input_tokens=10,
-                output_tokens=20,
-                cost_usd=0.000001,
-                provider="fake",
-                model="test-model",
-            )
-
-    primary = FlakyProvider()
-    fallback = FakeProvider(chunks=["fallback resp"])
+async def test_fallback_no_cooldown_on_400():
+    """Error 400 (bad request) NO activa cooldown ni fallback."""
+    primary = FakeProvider(fail=True, fail_status=400)
+    fallback = FakeProvider(chunks=["desde fallback"])
 
     provider = FallbackProvider([("primary", primary), ("fallback", fallback)])
 
-    # Primera llamada: primario falla, fallback responde
+    # 400 no es reintentable: debe propagar la excepción sin intentar fallback
+    with pytest.raises(httpx.HTTPStatusError) as exc_info:
+        await provider.agenerate([HumanMessage(content="test")])
+    assert exc_info.value.response.status_code == 400
+
+    # Verificar que el primario NO está en cooldown (disponible)
+    assert provider._states[0].is_available
+
+
+@pytest.mark.asyncio
+async def test_fallback_no_cooldown_on_401():
+    """Error 401 (unauthorized) NO activa cooldown ni fallback."""
+    primary = FakeProvider(fail=True, fail_status=401)
+    fallback = FakeProvider(chunks=["desde fallback"])
+
+    provider = FallbackProvider([("primary", primary), ("fallback", fallback)])
+
+    with pytest.raises(httpx.HTTPStatusError) as exc_info:
+        await provider.agenerate([HumanMessage(content="test")])
+    assert exc_info.value.response.status_code == 401
+
+    assert provider._states[0].is_available
+
+
+@pytest.mark.asyncio
+async def test_fallback_cooldown_on_429():
+    """Error 429 (rate limit) SÍ activa cooldown y fallback."""
+    primary = FakeProvider(fail=True, fail_status=429)
+    fallback = FakeProvider(chunks=["desde fallback"])
+
+    provider = FallbackProvider([("primary", primary), ("fallback", fallback)])
+
     result = await provider.agenerate([HumanMessage(content="test")])
-    assert result.content == "fallback resp"
+    assert result.content == "desde fallback"
 
-    # Simular que paso el cooldown (monkeypatch time.monotonic)
-    import time
+    # Primario debe estar en cooldown
+    assert not provider._states[0].is_available
 
-    original_monotonic = time.monotonic
-    frozen_time = original_monotonic()
 
-    # Avanzar el reloj manualmente
-    provider._states[0]._cooldown_until = frozen_time - 1  # ya expiro
+@pytest.mark.asyncio
+async def test_fallback_cooldown_on_timeout():
+    """Timeout SÍ activa cooldown y fallback."""
+    primary = FakeProvider(fail=True, fail_exception=asyncio.TimeoutError("timeout"))
+    fallback = FakeProvider(chunks=["desde fallback"])
 
-    # Segunda llamada: primario esta de vuelta
+    provider = FallbackProvider([("primary", primary), ("fallback", fallback)])
+
     result = await provider.agenerate([HumanMessage(content="test")])
-    assert result.content == "recuperado"
+    assert result.content == "desde fallback"
+
+    assert not provider._states[0].is_available
+
+
+@pytest.mark.asyncio
+async def test_fallback_astream_no_fallback_after_first_token():
+    """Streaming: si ya se emitió un token y falla, NO hay fallback (propaga error)."""
+    # Proveedor que emite un chunk y luego falla con 500
+    class EmitThenFailProvider(FakeProvider):
+        def __init__(self):
+            super().__init__(chunks=["primer token"])
+            self._emitted = False
+
+        async def astream(self, messages):
+            if not self._emitted:
+                self._emitted = True
+                yield "primer token"
+            # Luego falla con 500
+            raise httpx.HTTPStatusError(
+                "fallo despues de emitir", request=None, response=httpx.Response(500)
+            )
+
+    primary = EmitThenFailProvider()
+    fallback = FakeProvider(chunks=["chunk fallback"])
+
+    provider = FallbackProvider([("primary", primary), ("fallback", fallback)])
+    chunks = []
+
+    with pytest.raises(httpx.HTTPStatusError) as exc_info:
+        async for piece in provider.astream([HumanMessage(content="test")]):
+            if isinstance(piece, str):
+                chunks.append(piece)
+            elif hasattr(piece, 'content') and piece.content:
+                chunks.append(piece.content)
+
+    # Debe haber emitido el primer token antes de fallar
+    assert chunks == ["primer token"]
+    # Error debe ser el 500 original, no el fallback
+    assert exc_info.value.response.status_code == 500
+
+
+@pytest.mark.asyncio
+async def test_fallback_astream_fallback_before_first_token():
+    """Streaming: si falla ANTES de emitir primer token, SÍ hay fallback."""
+    primary = FakeProvider(fail=True, fail_status=500)
+    fallback = FakeProvider(chunks=["chunk1", "chunk2"])
+
+    provider = FallbackProvider([("primary", primary), ("fallback", fallback)])
+    chunks = []
+    async for piece in provider.astream([HumanMessage(content="test")]):
+        if isinstance(piece, str):
+            chunks.append(piece)
+        elif hasattr(piece, 'content') and piece.content:
+            chunks.append(piece.content)
+    assert chunks == ["chunk1", "chunk2"]
+
+
+@pytest.mark.asyncio
+async def test_fallback_dead_code_removed():
+    """Verificar que código muerto fue eliminado: _pick_provider no existe."""
+    provider = FallbackProvider([("primary", FakeProvider())])
+    assert not hasattr(provider, '_pick_provider')
 
 
 @pytest.mark.asyncio

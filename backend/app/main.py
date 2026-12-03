@@ -2,7 +2,7 @@ import logging
 from contextlib import asynccontextmanager
 
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException, Response
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import text
 from starlette.middleware.sessions import SessionMiddleware
@@ -10,14 +10,12 @@ from starlette.middleware.sessions import SessionMiddleware
 from app.config import settings
 from app.core.cleanup_job import cleanup_orphaned_anonymous_users
 from app.database import AsyncSessionLocal, engine
-from app.logging_middleware import RequestLoggingMiddleware
+from app.observability.logging_config import configure_logging
+from app.observability.metrics import render_metrics
+from app.observability.middleware import ObservabilityMiddleware
 from app.routers import auth_router, chat_router, conversation_router
 
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s  %(levelname)s  %(message)s",
-    datefmt="%H:%M:%S",
-)
+configure_logging()
 logging.getLogger("uvicorn.access").disabled = True
 logging.getLogger("httpx").setLevel(logging.WARNING)
 
@@ -80,9 +78,12 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
+    expose_headers=["X-Request-ID"],
 )
 
-app.add_middleware(RequestLoggingMiddleware)
+# Middleware ASGI puro (se agrega ultimo => es el mas externo). Mide la
+# duracion real del stream y propaga el X-Request-ID.
+app.add_middleware(ObservabilityMiddleware)
 
 # Versionado /v1
 API_V1_PREFIX = "/v1"
@@ -95,21 +96,48 @@ app.include_router(chat_router.router, prefix=API_V1_PREFIX)
 async def root():
     base = {"app": settings.APP_NAME, "message": "Backend de EnglishDevBot funcionando"}
     if settings.is_dev:
-        base.update({"health": "/health", "docs": "/docs", "redoc": "/redoc"})
+        base.update(
+            {
+                "health": "/health",
+                "ready": "/ready",
+                "metrics": "/metrics",
+                "docs": "/docs",
+                "redoc": "/redoc",
+            }
+        )
     return base
 
 
 @app.get("/health")
 async def health():
-    # En prod solo status ok; en dev info adicional
-    db_ok = False
+    """Liveness: el proceso esta vivo y puede atender requests.
+
+    NO chequea la base de datos a proposito: si la DB cae, reiniciar el pod no
+    ayuda (eso lo cubre /ready). Usar en livenessProbe de k8s.
+    """
+    return {"status": "ok"}
+
+
+@app.get("/ready")
+async def ready():
+    """Readiness: lista para recibir trafico (DB alcanzable).
+
+    Devuelve 503 si la DB no responde, para que el orquestador saque la
+    instancia del balanceador sin matarla.
+    """
     try:
         async with engine.connect() as conn:
             await conn.execute(text("SELECT 1"))
-        db_ok = True
-    except Exception:
-        pass
+    except Exception as exc:  # noqa: BLE001 - cualquier fallo => not ready
+        logging.getLogger(__name__).warning("Readiness fallo (DB inaccesible): %s", exc)
+        raise HTTPException(status_code=503, detail="database unavailable") from exc
+    return {"status": "ready", "database": "connected"}
 
-    if settings.is_dev:
-        return {"status": "ok" if db_ok else "degraded", "database": "connected" if db_ok else "disconnected"}
-    return {"status": "ok" if db_ok else "degraded"}
+
+@app.get("/metrics", include_in_schema=False)
+async def metrics_endpoint():
+    """Exposicion de metricas en formato Prometheus (text/plain 0.0.4)."""
+    return Response(
+        content=render_metrics(),
+        media_type="text/plain; version=0.0.4; charset=utf-8",
+    )

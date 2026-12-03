@@ -1,8 +1,13 @@
 # Plan de Mejoras de Escalabilidad - Tech Bot IA Backend
 
+> **Nota (2026-12-03):** el `RequestLoggingMiddleware` de
+> `app/logging_middleware.py` fue reemplazado por el middleware ASGI puro de
+> `app/observability/middleware.py` (mide el stream completo). Ver
+> `resilience-fixes-plan.md` para el estado actual.
+
 **Fecha:** 2026-12-03  
 **Estado:** ✅ FASE 1 y FASE 2 Completadas  
-**Tests:** 58/58 pasando
+**Tests:** 58/58 pasando (al momento de este plan; estado actual: 78 passed)
 
 ---
 

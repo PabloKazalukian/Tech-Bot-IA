@@ -47,17 +47,26 @@ class FakeProvider(BaseAIProvider):
 
     Detecta llamadas al guardrail (system prompt contiene "content moderator")
     y devuelve "PERMITIR" por defecto para no bloquear tests legítimos.
+
+    Parámetros de fallo:
+    - fail: bool - si True, falla (compatibilidad legacy, lanza RuntimeError)
+    - fail_status: int - HTTP status code para simular (ej. 400, 429, 500)
+    - fail_exception: Exception - excepción específica a lanzar
     """
 
     def __init__(
         self,
         chunks: list[str] | None = None,
         fail: bool = False,
+        fail_status: int | None = None,
+        fail_exception: Exception | None = None,
         input_tokens: int = 10,
         output_tokens: int = 20,
     ) -> None:
         self._chunks = chunks if chunks is not None else ["Hola", " desde", " el test"]
         self._fail = fail
+        self._fail_status = fail_status
+        self._fail_exception = fail_exception
         self._input_tokens = input_tokens
         self._output_tokens = output_tokens
 
@@ -69,16 +78,34 @@ class FakeProvider(BaseAIProvider):
                     return True
         return False
 
+    def _raise_if_fail(self) -> None:
+        """Lanza la excepción configurada si hay fallo."""
+        if not self._fail and self._fail_status is None and self._fail_exception is None:
+            return
+
+        if self._fail_exception is not None:
+            raise self._fail_exception
+
+        if self._fail_status is not None:
+            import httpx
+            raise httpx.HTTPStatusError(
+                f"fake provider fallo con status {self._fail_status}",
+                request=None,
+                response=httpx.Response(self._fail_status),
+            )
+
+        # Legacy: fail=True sin status/exception específico
+        raise RuntimeError("fake provider fallo")
+
     async def agenerate(self, messages: list[BaseMessage]) -> AIResponse:
-        if self._fail:
-            raise RuntimeError("fake provider fallo")
-        
+        self._raise_if_fail()
+
         # Si es llamada al guardrail, devolver PERMITIR por defecto
         if self._is_guardrail_call(messages):
             content = "PERMITIR"
         else:
             content = "".join(self._chunks)
-            
+
         return AIResponse(
             content=content,
             input_tokens=self._input_tokens,
@@ -89,8 +116,7 @@ class FakeProvider(BaseAIProvider):
         )
 
     async def astream(self, messages: list[BaseMessage]) -> AsyncIterator[Union[str, StreamChunk]]:
-        if self._fail:
-            raise RuntimeError("fake provider fallo")
+        self._raise_if_fail()
         for i, piece in enumerate(self._chunks):
             # Yield str para compatibilidad con tests antiguos
             yield piece
